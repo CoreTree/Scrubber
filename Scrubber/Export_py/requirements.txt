@@ -1,0 +1,12 @@
+bidict==0.24.1
+construct==2.10.70
+numpy==2.5.5
+packaging==26.4
+psutil==7.2.2
+pyrekordbox==0.5.0
+python-dateutil==4.0.0
+SQLAlchemy==2.1.10
+sqlcipher3==0.6.5
+sqlcipher3-wheels==0.5.7
+typing_extensions==4.16.0
+tzdata==2026.6
