@@ -39,9 +39,20 @@ CLI:
     python onelibtool.py exportLibrary.db decrypt -o plain.db      # unencrypted SQLite copy
     python onelibtool.py exportLibrary.db export -f json -o library.json
     python onelibtool.py exportLibrary.db compare export.pdb       # cross-check vs the PDB files
+    python onelibtool.py exportLibrary.db library -o library.json  # read -> neutral JSON
+    python onelibtool.py build library.json -o out/exportLibrary.db  # JSON -> new database (no input db needed)
+    python onelibtool.py new -o out/exportLibrary.db                 # empty database
+    python onelibtool.py exportLibrary.db add-track /Contents/A/B.mp3 --title B --bpm 128 -o new.db
+    python onelibtool.py exportLibrary.db playlist-add "Warm-up" 1 2 3 --in-place   # keeps .bak
+    # also: remove-track, set ID FIELD=VALUE, tag/untag, folder-add, playlist-remove/-delete
 
 The database is opened from a temporary COPY (plus its -wal file if present),
 so nothing is ever written to your USB stick.
+
+Writing: `build` / build_onelib create a NEW database from an rblib.Library. A database
+rebuilt from a real export was compared table by table with the original and is
+identical (values, NULL-vs-empty types, schema, WAL mode). The cue / hot-cue tables are
+not written (they stay empty); cues live in the ANLZ files (see anlztool.py).
 """
 
 from __future__ import annotations
@@ -132,6 +143,15 @@ class OneTrack:
     master_db_id: int = 0
     master_content_id: int = 0
     hot_cue_autoload: bool = False
+    album_artist: str = ""
+    kuvo_deliver: bool = False
+    kuvo_comment: str = ""
+    content_link: int = 0
+    analysed_bits: int = 0
+    has_modified: int = 0
+    cue_update_count: int = 0
+    analysis_update_count: int = 0
+    information_update_count: int = 0
     tags: List[MyTag] = field(default_factory=list)
 
     @property
@@ -192,7 +212,8 @@ SELECT c.*,
        a.name  AS _artist,  rm.name AS _remixer, oa.name AS _orig,
        cp.name AS _composer, ly.name AS _lyricist,
        al.name AS _album,   g.name  AS _genre,  l.name  AS _label,
-       k.name  AS _key,     col.name AS _color, im.path AS _artwork
+       k.name  AS _key,     col.name AS _color, im.path AS _artwork,
+       aa.name AS _album_artist
 FROM content c
 LEFT JOIN artist a   ON a.artist_id   = c.artist_id_artist
 LEFT JOIN artist rm  ON rm.artist_id  = c.artist_id_remixer
@@ -200,6 +221,7 @@ LEFT JOIN artist oa  ON oa.artist_id  = c.artist_id_originalArtist
 LEFT JOIN artist cp  ON cp.artist_id  = c.artist_id_composer
 LEFT JOIN artist ly  ON ly.artist_id  = c.artist_id_lyricist
 LEFT JOIN album  al  ON al.album_id   = c.album_id
+LEFT JOIN artist aa  ON aa.artist_id  = al.artist_id
 LEFT JOIN genre  g   ON g.genre_id    = c.genre_id
 LEFT JOIN label  l   ON l.label_id    = c.label_id
 LEFT JOIN key    k   ON k.key_id      = c.key_id
@@ -353,6 +375,14 @@ class OneLib:
                     master_db_id=r["masterDbId"] or 0,
                     master_content_id=r["masterContentId"] or 0,
                     hot_cue_autoload=bool(r["isHotCueAutoLoadOn"]),
+                    album_artist=s("_album_artist"),
+                    kuvo_deliver=bool(r["isKuvoDeliverStatusOn"]),
+                    kuvo_comment=s("kuvoDeliveryComment"),
+                    content_link=r["contentLink"] or 0, analysed_bits=r["analysedBits"] or 0,
+                    has_modified=r["hasModified"] or 0,
+                    cue_update_count=r["cueUpdateCount"] or 0,
+                    analysis_update_count=r["analysisDataUpdateCount"] or 0,
+                    information_update_count=r["informationUpdateCount"] or 0,
                     tags=sorted(per_track.get(r["content_id"], []),
                                 key=lambda t: (t.category, t.position))))
             self._tracks = out
@@ -397,6 +427,145 @@ class OneLib:
                  for r in self.query("SELECT * FROM sort")]
         key = lambda d: (not d["visible"], d["order"], d["name"])
         return {"categories": sorted(cats, key=key), "sort_options": sorted(sorts, key=key)}
+
+
+
+# --------------------------------------------------------------------------
+# Writing: create exportLibrary.db from an rblib.Library
+# --------------------------------------------------------------------------
+
+# Schema and constant tables lifted verbatim from a real export.
+ONELIB_SCHEMA = [('table', 'content', 'CREATE TABLE content(content_id integer primary key, title varchar, titleForSearch varchar, subtitle varchar, bpmx100 integer, length integer, trackNo integer, discNo integer, artist_id_artist integer, artist_id_remixer integer, artist_id_originalArtist integer, artist_id_composer integer, artist_id_lyricist integer, album_id integer, genre_id integer, label_id integer, key_id integer, color_id integer, image_id integer, djComment varchar, rating integer, releaseYear integer, releaseDate varchar, dateCreated varchar, dateAdded varchar, path varchar, fileName varchar, fileSize integer, fileType integer, bitrate integer, bitDepth integer, samplingRate integer, isrc varchar, djPlayCount integer, isHotCueAutoLoadOn integer, isKuvoDeliverStatusOn integer, kuvoDeliveryComment varchar, masterDbId integer, masterContentId integer, analysisDataFilePath varchar, analysedBits integer, contentLink integer, hasModified integer, cueUpdateCount integer, analysisDataUpdateCount integer, informationUpdateCount integer)'), ('table', 'genre', 'CREATE TABLE genre(genre_id integer primary key, name varchar)'), ('table', 'artist', 'CREATE TABLE artist(artist_id integer primary key, name varchar, nameForSearch varchar)'), ('table', 'album', 'CREATE TABLE album(album_id integer primary key, name varchar, artist_id integer, image_id integer, isComplation integer, nameForSearch varchar)'), ('table', 'label', 'CREATE TABLE label(label_id integer primary key, name varchar)'), ('table', 'key', 'CREATE TABLE key(key_id integer primary key, name varchar)'), ('table', 'color', 'CREATE TABLE color(color_id integer primary key, name varchar)'), ('table', 'playlist', 'CREATE TABLE playlist(playlist_id integer primary key, sequenceNo integer, name varchar, image_id integer, attribute integer, playlist_id_parent integer)'), ('table', 'playlist_content', 'CREATE TABLE playlist_content(playlist_id integer, content_id integer, sequenceNo integer)'), ('table', 'hotCueBankList', 'CREATE TABLE hotCueBankList(hotCueBankList_id integer primary key, sequenceNo integer, name varchar, image_id integer, attribute integer, hotCueBankList_id_parent integer)'), ('table', 'hotCueBankList_cue', 'CREATE TABLE hotCueBankList_cue(hotCueBankList_id integer, cue_id integer, sequenceNo integer)'), ('table', 'history', 'CREATE TABLE history(history_id integer primary key, sequenceNo integer, name varchar, attribute integer, history_id_parent integer)'), ('table', 'history_content', 'CREATE TABLE history_content(history_id integer, content_id integer, sequenceNo integer)'), ('table', 'image', 'CREATE TABLE image(image_id integer primary key, path varchar)'), ('table', 'cue', 'CREATE TABLE cue(cue_id integer primary key, content_id integer, kind integer, colorTableIndex integer, cueComment varchar, isActiveLoop integer, beatLoopNumerator integer, beatLoopDenominator integer, inUsec integer, outUsec integer, in150FramePerSec integer, out150FramePerSec integer, inMpegFrameNumber integer, outMpegFrameNumber integer, inMpegAbs integer, outMpegAbs integer, inDecodingStartFramePosition integer, outDecodingStartFramePosition integer, inFileOffsetInBlock integer, OutFileOffsetInBlock integer, inNumberOfSampleInBlock integer, outNumberOfSampleInBlock integer)'), ('table', 'menuItem', 'CREATE TABLE menuItem(menuItem_id integer primary key, kind integer, name varchar)'), ('table', 'category', 'CREATE TABLE category(category_id integer primary key, menuItem_id integer, sequenceNo integer, isVisible integer)'), ('table', 'sort', 'CREATE TABLE sort(sort_id integer primary key, menuItem_id integer, sequenceNo integer, isVisible integer, isSelectedAsSubColumn integer)'), ('table', 'property', 'CREATE TABLE property(deviceName varchar, dbVersion varchar, numberOfContents integer, createdDate varchar, backGroundColorType integer, myTagMasterDBID integer, appName varchar, appVersion varchar)'), ('table', 'recommendedLike', 'CREATE TABLE recommendedLike(content_id_1 integer, content_id_2 integer, rating integer, createdDate integer)'), ('table', 'myTag', 'CREATE TABLE myTag(myTag_id integer primary key, sequenceNo integer, name varchar, attribute integer, myTag_id_parent integer)'), ('table', 'myTag_content', 'CREATE TABLE myTag_content(myTag_id integer, content_id integer)'), ('index', 'index_playlist_content_playlist_id', 'CREATE INDEX index_playlist_content_playlist_id on playlist_content(playlist_id)'), ('index', 'index_myTag_content_myTag_id', 'CREATE INDEX index_myTag_content_myTag_id on myTag_content(myTag_id)'), ('index', 'index_myTag_content_content_id', 'CREATE INDEX index_myTag_content_content_id on myTag_content(content_id)'), ('index', 'index_hotCueBankList_cue_hotCueBankList_id', 'CREATE INDEX index_hotCueBankList_cue_hotCueBankList_id on hotCueBankList_cue(hotCueBankList_id)')]
+ONELIB_MENU_ITEMS = [(1, 128, '\ufffaGENRE\ufffb'), (2, 129, '\ufffaARTIST\ufffb'), (3, 130, '\ufffaALBUM\ufffb'), (4, 131, '\ufffaTRACK\ufffb'), (5, 133, '\ufffaBPM\ufffb'), (6, 134, '\ufffaRATING\ufffb'), (7, 135, '\ufffaYEAR\ufffb'), (8, 136, '\ufffaREMIXER\ufffb'), (9, 137, '\ufffaLABEL\ufffb'), (10, 138, '\ufffaORIGINAL ARTIST\ufffb'), (11, 139, '\ufffaKEY\ufffb'), (12, 141, '\ufffaCUE\ufffb'), (13, 142, '\ufffaCOLOR\ufffb'), (14, 146, '\ufffaTIME\ufffb'), (15, 147, '\ufffaBITRATE\ufffb'), (16, 148, '\ufffaFILE NAME\ufffb'), (17, 132, '\ufffaPLAYLIST\ufffb'), (18, 152, '\ufffaHOT CUE BANK\ufffb'), (19, 149, '\ufffaHISTORY\ufffb'), (20, 145, '\ufffaSEARCH\ufffb'), (21, 150, '\ufffaCOMMENTS\ufffb'), (22, 140, '\ufffaDATE ADDED\ufffb'), (23, 151, '\ufffaDJ PLAY COUNT\ufffb'), (24, 144, '\ufffaFOLDER\ufffb'), (25, 161, '\ufffaDEFAULT\ufffb'), (26, 162, '\ufffaALPHABET\ufffb'), (27, 170, '\ufffaMATCHING\ufffb')]
+ONELIB_CATEGORY_ROWS = [(1, 1, 0, 0), (2, 2, 1, 1), (3, 3, 2, 1), (4, 4, 3, 1), (5, 17, 5, 1), (6, 5, 0, 0), (7, 6, 0, 0), (8, 7, 0, 0), (9, 8, 0, 0), (10, 9, 0, 0), (11, 10, 0, 0), (12, 11, 4, 1), (15, 13, 0, 0), (17, 24, 9, 1), (18, 20, 7, 1), (19, 14, 0, 0), (20, 15, 0, 0), (21, 16, 0, 0), (22, 19, 6, 1), (23, 18, 0, 0), (26, 27, 8, 1), (27, 22, 10, 0)]
+ONELIB_SORT_ROWS = [(0, 25, 1, 1, 0), (1, 26, 2, 1, 0), (2, 2, 3, 1, 0), (3, 3, 4, 1, 0), (4, 5, 5, 1, 0), (5, 6, 6, 1, 0), (6, 1, 0, 0, 0), (7, 21, 0, 0, 0), (8, 14, 0, 0, 0), (9, 8, 0, 0, 0), (10, 9, 0, 0, 0), (11, 10, 0, 0, 0), (12, 11, 7, 1, 0), (13, 15, 0, 0, 0), (15, 13, 0, 0, 0), (16, 23, 0, 0, 0), (17, 22, 0, 0, 0)]
+
+
+def build_onelib(lib, path: str, key: Optional[str] = None):
+    """Create a new, encrypted exportLibrary.db at `path` from an rblib.Library."""
+    if sqlcipher is None:
+        raise OneLibError("sqlcipher3 is not installed: pip install sqlcipher3-binary")
+    if os.path.exists(path):
+        raise OneLibError(f"{path} already exists; refusing to overwrite")
+    lib.finalize()
+    R = lib.resolve()
+    p = lib.properties
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    conn = sqlcipher.connect(path)
+    try:
+        k = resolve_key(key).replace("'", "''")
+        conn.execute(f"PRAGMA key = '{k}'")
+        conn.execute("PRAGMA journal_mode = WAL")
+        for typ, _name, sql in ONELIB_SCHEMA:
+            conn.execute(sql)
+        ins = lambda table, rows: [conn.execute(
+            f"INSERT INTO {table} VALUES ({','.join('?' * len(r))})", r) for r in rows]
+        ins("artist", [(i, n, "") for n, i in sorted(R.artists.items(), key=lambda kv: kv[1])])
+        ins("album", [(i, n, R.artists.get(a, 0), 0, 0, "")
+                      for (n, a), i in sorted(R.albums.items(), key=lambda kv: kv[1])])
+        ins("genre", [(i, n) for n, i in sorted(R.genres.items(), key=lambda kv: kv[1])])
+        ins("label", [(i, n) for n, i in sorted(R.labels.items(), key=lambda kv: kv[1])])
+        ins("key", [(i, n) for n, i in sorted(R.keys.items(), key=lambda kv: kv[1])])
+        ins("color", [(i, n) for n, i in sorted(R.colors.items(), key=lambda kv: kv[1])])
+        ins("image", [(i, n) for n, i in sorted(R.images.items(), key=lambda kv: kv[1])])
+        rows = []
+        for t in lib.tracks:
+            rows.append((
+                t.id, t.title, "", t.subtitle, int(round(t.bpm * 100)), t.duration,
+                t.track_number, t.disc_number, R.artists.get(t.artist, 0),
+                R.artists.get(t.remixer, 0), R.artists.get(t.original_artist, 0),
+                R.artists.get(t.composer, 0), R.artists.get(t.lyricist, 0),
+                R.albums.get((t.album, t.album_artist), 0), R.genres.get(t.genre, 0),
+                R.labels.get(t.label, 0), R.keys.get(t.key, 0), R.colors.get(t.color, 0),
+                R.images.get(t.artwork_path, 0), t.comment, t.rating, t.year, t.release_date,
+                t.date_created, t.date_added, t.file_path, t.filename, t.file_size,
+                t.file_type_code, t.bitrate, t.bit_depth, t.sample_rate, t.isrc, t.play_count,
+                int(t.hot_cue_autoload), int(t.kuvo_deliver), t.kuvo_comment, t.master_db_id,
+                t.master_content_id, t.analyze_path, t.analysed_bits, t.content_link,
+                t.has_modified, t.cue_update_count, t.analysis_update_count,
+                t.information_update_count))
+        ins("content", rows)
+        ins("playlist", [(pl.id, pl.sequence, pl.name, 0, 1 if pl.is_folder else 0, pl.parent_id)
+                         for pl in lib.playlists])
+        ins("playlist_content", [(pl.id, tid, i) for pl in lib.playlists if not pl.is_folder
+                                 for i, tid in enumerate(pl.track_ids, 1)])
+        ins("history", [(h.id, h.sequence, h.name, 0, 0) for h in lib.history])
+        ins("history_content", [(h.id, tid, i) for h in lib.history
+                                for i, tid in enumerate(h.track_ids, 1)])
+        mt = []
+        for c in lib.tag_categories:
+            mt.append((c.id, c.position, c.name, 1, 0))
+            mt += [(t.id, t.position, t.name, 0, c.id) for t in c.tags]
+        ins("myTag", mt)
+        ins("myTag_content", [(R.tag_ids[full], t.id) for t in lib.tracks for full in t.tags])
+        ins("menuItem", ONELIB_MENU_ITEMS)
+        ins("category", ONELIB_CATEGORY_ROWS)
+        ins("sort", ONELIB_SORT_ROWS)
+        ins("property", [(p["device_name"], p["db_version"], len(lib.tracks), p["created_date"],
+                          p["background_color_type"], p["my_tag_master_id"], p["app_name"],
+                          p["app_version"])])
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        conn.close()
+    for suffix in ("-wal", "-shm"):          # leave a single clean file
+        if os.path.exists(path + suffix) and os.path.getsize(path + suffix) == 0:
+            os.remove(path + suffix)
+
+
+def library_from_onelib(lib: "OneLib"):
+    """Convert an opened exportLibrary.db into an rblib.Library (ids pinned)."""
+    import rblib
+    out = rblib.Library()
+    for t in lib.tracks:
+        out.tracks.append(rblib.LibTrack(
+            id=t.id, title=t.title, subtitle=t.subtitle, artist=t.artist, remixer=t.remixer,
+            original_artist=t.original_artist, composer=t.composer, lyricist=t.lyricist,
+            album=t.album, album_artist=t.album_artist, genre=t.genre, label=t.label, key=t.key,
+            color=t.color, bpm=t.bpm, duration=t.duration, year=t.year,
+            track_number=t.track_number, disc_number=t.disc_number, rating=t.rating,
+            play_count=t.play_count, comment=t.comment, isrc=t.isrc,
+            release_date=t.release_date, date_created=t.date_created, date_added=t.date_added,
+            file_path=t.file_path, filename=t.filename, file_size=t.file_size,
+            file_type=t.file_type if t.file_type in rblib.FILE_TYPE_CODES else "WAV",
+            bitrate=t.bitrate, bit_depth=t.bit_depth, sample_rate=t.sample_rate,
+            analyze_path=t.analyze_path, artwork_path=t.artwork_path,
+            master_db_id=t.master_db_id, master_content_id=t.master_content_id,
+            content_link=t.content_link, analysed_bits=t.analysed_bits,
+            hot_cue_autoload=t.hot_cue_autoload, kuvo_deliver=t.kuvo_deliver,
+            kuvo_comment=t.kuvo_comment, has_modified=t.has_modified,
+            cue_update_count=t.cue_update_count, analysis_update_count=t.analysis_update_count,
+            information_update_count=t.information_update_count,
+            tags=sorted(x.full_name for x in t.tags)))
+    out.playlists = [rblib.LibPlaylist(p.id, p.name, p.parent_id, p.is_folder, p.sequence,
+                                       list(p.track_ids)) for p in lib.playlists]
+    out.history = [rblib.LibHistory(h.id, h.name, h.sequence, list(h.track_ids))
+                   for h in lib.history]
+    out.tag_categories = [
+        rblib.TagCategory(c.name, c.id, c.position,
+                          [rblib.TagDef(t.name, t.id, t.position) for t in lib.tags_in(c)])
+        for c in lib.categories]
+    pr = lib.properties
+    out.properties = {
+        "created_date": pr.get("createdDate", ""), "device_name": pr.get("deviceName", ""),
+        "db_version": pr.get("dbVersion", "1000"), "app_name": pr.get("appName", "rekordbox"),
+        "app_version": pr.get("appVersion", "70300"),
+        "background_color_type": pr.get("backGroundColorType", 0),
+        "my_tag_master_id": pr.get("myTagMasterDBID", 0)}
+    q = lambda sql: lib.query(sql)
+    out.ids = {
+        "artist": {r["name"]: r["artist_id"] for r in q("SELECT * FROM artist")},
+        "genre": {r["name"]: r["genre_id"] for r in q("SELECT * FROM genre")},
+        "label": {r["name"]: r["label_id"] for r in q("SELECT * FROM label")},
+        "key": {r["name"]: r["key_id"] for r in q("SELECT * FROM key")},
+        "image": {r["path"]: r["image_id"] for r in q("SELECT * FROM image")},
+        "album": [{"name": r["name"], "id": r["album_id"], "artist": r["artist_name"] or ""}
+                  for r in q("SELECT al.*, a.name AS artist_name FROM album al "
+                             "LEFT JOIN artist a ON a.artist_id = al.artist_id")],
+    }
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -683,7 +852,90 @@ def cmd_compare(lib: OneLib, a):
     print(f"  track-tag links: db={n_db} pdb rows={ext.summary()['tag_track_rows']}")
 
 
+def cmd_library(lib: OneLib, a):
+    out = library_from_onelib(lib)
+    if a.output:
+        out.to_json(a.output)
+        print(f"Wrote library description ({len(out.tracks)} tracks) to {a.output}", file=sys.stderr)
+    else:
+        json.dump(out.to_dict(), sys.stdout, indent=1, ensure_ascii=False)
+        print()
+
+
+def cmd_edit(lib: OneLib, a):
+    """Read the database, apply one edit (see rblib.apply_edit), write the result."""
+    import rblib
+    if not a.output and not a.in_place:
+        sys.exit("error: give -o FILE to write the edited copy, or --in-place to replace the "
+                 "input (a .bak backup is kept)")
+    out = library_from_onelib(lib)
+    try:
+        msg = rblib.apply_edit(out, a)
+        out.finalize()
+    except (rblib.LibraryError, ValueError) as e:
+        sys.exit(f"error: {e}")
+    dest = a.db if a.in_place else a.output
+    sidecars = ("-wal", "-shm")
+    if a.in_place:
+        if os.path.exists(dest + ".bak"):
+            sys.exit(f"error: backup {dest}.bak already exists; move it away first")
+    elif os.path.exists(dest):
+        sys.exit(f"error: {dest} already exists; choose another -o")
+    tmp = dest + ".new"
+    for suf in ("",) + sidecars:
+        if os.path.exists(tmp + suf):
+            os.remove(tmp + suf)
+    build_onelib(out, tmp, a.key)
+    if a.in_place:
+        os.replace(dest, dest + ".bak")
+        for suf in sidecars:      # a stale -wal beside a new file would be replayed onto it
+            if os.path.exists(dest + suf):
+                os.replace(dest + suf, dest + ".bak" + suf)
+    os.replace(tmp, dest)
+    print(f"wrote {dest}" + (f" (backup: {dest}.bak)" if a.in_place else ""))
+    print(msg)
+
+
+def _main_new(argv):
+    """`onelibtool.py new -o exportLibrary.db`: create an empty database."""
+    import rblib
+    ap = argparse.ArgumentParser(prog="onelibtool.py new",
+                                 description="Create an empty encrypted exportLibrary.db.")
+    ap.add_argument("-o", "--output", default="exportLibrary.db")
+    ap.add_argument("--key", help="database key (default: ONELIB_KEY env var, then pyrekordbox)")
+    ap.add_argument("--no-default-tags", action="store_true")
+    a = ap.parse_args(argv)
+    try:
+        build_onelib(rblib.Library.new(default_tags=not a.no_default_tags), a.output, a.key)
+    except (OneLibError, OSError) as e:
+        sys.exit(f"error: {e}")
+    print(f"wrote {a.output}")
+
+
+def _main_build(argv):
+    """`onelibtool.py build LIBRARY.json -o exportLibrary.db`: create the database from nothing."""
+    import rblib
+    ap = argparse.ArgumentParser(
+        prog="onelibtool.py build",
+        description="Create an encrypted exportLibrary.db from a library JSON description.")
+    ap.add_argument("library", help="library JSON (rblib format; see `python rblib.py template`)")
+    ap.add_argument("-o", "--output", default="exportLibrary.db")
+    ap.add_argument("--key", help="database key (default: ONELIB_KEY env var, then pyrekordbox)")
+    a = ap.parse_args(argv)
+    try:
+        lib = rblib.Library.from_json(a.library)
+        build_onelib(lib, a.output, a.key)
+    except (rblib.LibraryError, OneLibError, OSError, ValueError) as e:
+        sys.exit(f"error: {e}")
+    print(f"wrote {a.output} ({os.path.getsize(a.output)} bytes, {len(lib.tracks)} tracks)")
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "build":
+        return _main_build(argv[1:])
+    if argv and argv[0] == "new":
+        return _main_new(argv[1:])
     ap = argparse.ArgumentParser(description="Read rekordbox exportLibrary.db (OneLibrary).")
     ap.add_argument("db", help="path to exportLibrary.db")
     ap.add_argument("--key", help="database key (default: ONELIB_KEY env var, "
@@ -732,6 +984,15 @@ def main(argv=None):
     p = sub.add_parser("decrypt", help="write an unencrypted SQLite copy")
     p.add_argument("-o", "--output", required=True)
     p.set_defaults(fn=cmd_decrypt)
+
+    p = sub.add_parser("library", help="write an rblib JSON description (input for `build`)")
+    p.add_argument("-o", "--output")
+    p.set_defaults(fn=cmd_library)
+
+    import rblib as _rblib
+    _rblib.add_edit_parsers(sub, "path of the edited database to write")
+    for name in _rblib.EDIT_COMMANDS:
+        sub.choices[name].set_defaults(fn=cmd_edit)
 
     p = sub.add_parser("export", help="dump the library to CSV or JSON")
     p.add_argument("-f", "--format", choices=["csv", "json"], default="csv")
