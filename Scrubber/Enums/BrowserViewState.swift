@@ -4,7 +4,7 @@
 
 import Foundation
 
-enum BrowserViewState {
+enum BrowserViewState: String, Hashable {
     case Collection
     case Playlists
     case RelatedTrackList
@@ -15,10 +15,10 @@ enum BrowserViewState {
     case Beatport
     case Tidal
     case LocalComputer
-    case USB(volumeName:String)
+    case ExternalDrives
     
     static func all() -> [String:BrowserViewState] {
-        var result:[String:BrowserViewState] = [
+        let result:[String:BrowserViewState] = [
             "Collection": .Collection,
             "Playlists": .Playlists,
             "Track Suggestions": .TrackSuggestions,
@@ -27,11 +27,12 @@ enum BrowserViewState {
             "Spotify": .Spotify,
             "Beatport": .Beatport,
             "Tidal": .Tidal,
-            "Local Computer": .LocalComputer
+            "Local Computer": .LocalComputer,
+            "External Drives": .ExternalDrives
         ]
-        for volumeName in TrackBrowser.fetchRemovableVolumeNames() {
-            result[volumeName] = .USB(volumeName: volumeName)
-        }
+//        for volumeName in TrackBrowser.fetchRemovableVolumeNames() {
+//            result[volumeName] = .USB(volumeName: volumeName)
+//        }
         return result
     }
 }
