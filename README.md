@@ -1,11 +1,13 @@
 # Scrubber
 Designed as a Swift-based replacement utility for rekordbox, this little utility should be designed around replacing the majority of the functionality that Rekordbox currently provides for DJs.
 
-## Current Tasks
+## Remaining Tasks
 - [ ] General
   - [ ] Viewing tracks from disk (local catalog)
+    - [ ] UI
+    - [ ] (code) Loading files from directory
   - [ ] Viewing waveform from songs
-    - [ ] Displaying waveform (UI)
+    - [x] Displaying waveform (UI)
     - [ ] Building waveform (Load song, frequency charting horizontally)
   - [ ] Setting Hot Cues
   - [ ] Keyboard shortcuts to jump to - and set and delete - hot cues
