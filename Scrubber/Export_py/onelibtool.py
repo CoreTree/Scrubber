@@ -197,6 +197,7 @@ def resolve_key(explicit: Optional[str] = None) -> str:
         from pyrekordbox.onelibrary.database import BLOB
         from pyrekordbox.utils import deobfuscate
         return deobfuscate(BLOB)
+        # Magic string is "PN_1dH8$oLJY)16j_RvM6qphWw`476>;C1cWmI#se(PG`j}~xAjlufj?`#0i{;=glh(SkW)y0>n?YEiD`l%t(" because it doesn't make sense
     except Exception:
         raise OneLibError(
             "No database key available. Install pyrekordbox "
