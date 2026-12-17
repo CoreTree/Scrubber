@@ -12,6 +12,8 @@ struct LibraryCollectionView: View {
     @Query(sort: [SortDescriptor(\BrowserTrack.artist), SortDescriptor(\BrowserTrack.title)])
     private var tracks: [BrowserTrack]
     @State private var selection: BrowserTrack.ID?
+    /// The track whose details are open. Setting it pushes `SongDetailView`.
+    @State private var editingTrack: BrowserTrack?
     
     var body: some View {
         VStack(spacing: 0) {
@@ -28,7 +30,10 @@ struct LibraryCollectionView: View {
                         ForEach(tracks) { track in
                             TrackRow(track: track, isSelected: selection == track.id)
                                 .contentShape(Rectangle())
-                                .onTapGesture { selection = track.id }
+                                .onTapGesture {
+                                    selection = track.id
+                                    editingTrack = track
+                                }
                         }
                     } header: {
                         TrackHeaderRow()
@@ -39,6 +44,10 @@ struct LibraryCollectionView: View {
             .background(BrowserTheme.rowBackground)
         }
         .background(BrowserTheme.separator)
+        // Tapping a row opens its details in the surrounding NavigationStack.
+        .navigationDestination(item: $editingTrack) { track in
+            SongDetailView(track: track)
+        }
     }
 }
 
@@ -78,7 +87,8 @@ enum TrackColumn: CaseIterable {
         case .genre:  110
         case .bpm:    52
         case .time:   44
-        case .key:    40
+        // Wide enough for the longest musical names, e.g. "F♯ minor".
+        case .key:    72
         }
     }
     
@@ -99,7 +109,9 @@ enum TrackColumn: CaseIterable {
         case .bpm:    track.bpm > 0 ? String(format: "%.2f", track.bpm) : ""
         case .time:
             String(format: "%02d:%02d", Int(track.duration) / 60, Int(track.duration) % 60)
-        case .key:    track.key
+        // The key is stored as a Camelot code ("7A"); show its musical name ("D minor") like
+        // Song Details does. Anything that isn't a Camelot code is shown as typed.
+        case .key:    MusicalKey(camelot: track.key)?.name ?? track.key
         }
     }
 }

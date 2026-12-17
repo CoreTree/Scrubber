@@ -11,7 +11,11 @@ nonisolated struct TrackMetadata: Equatable, Sendable {
     var album: String = ""
     var genre: String = ""
     var duration: TimeInterval
-    
+    /// Detected from the audio by `SpectrumAnalyzer`, not read from tags.
+    var key: MusicalKey? = nil
+    /// Detected from the audio by `TempoEstimator`, in beats per minute.
+    var bpm: Double? = nil
+
     /// Details from a file name like "Artist - Title (Mix).wav". Names without " - " become the title.
     static func fromFileName(_ fileName: String, duration: TimeInterval) -> TrackMetadata {
         let name = (fileName as NSString).deletingPathExtension

@@ -304,14 +304,20 @@ struct WaveformView: View {
         if let saved = SpectrumAnalysis.bundledDefault() {
             trackName = Self.defaultTrackName
             show(saved)
-            loadedTrack = .fromFileName(Self.defaultTrackName, duration: saved.duration)
+            var details = TrackMetadata.fromFileName(Self.defaultTrackName, duration: saved.duration)
+            details.key = saved.key
+            details.bpm = saved.bpm
+            loadedTrack = details
             // Playback needs the actual audio, which may not be on this device. Try the track path,
             // then the Documents folder; if neither exists the waveform still shows, just without playback.
             let candidates = [url, URL.documentsDirectory.appending(path: Self.fileName)]
             for candidate in candidates where FileManager.default.fileExists(atPath: candidate.path(percentEncoded: false)) {
                 if (try? player.load(candidate)) != nil {
                     // With the real file available, prefer its tags over the file name.
-                    loadedTrack = await TrackMetadata.load(from: candidate, duration: saved.duration)
+                    var tagged = await TrackMetadata.load(from: candidate, duration: saved.duration)
+                    tagged.key = saved.key
+                    tagged.bpm = saved.bpm
+                    loadedTrack = tagged
                     break
                 }
             }
@@ -343,7 +349,10 @@ struct WaveformView: View {
         do {
             let result = try await SpectrumAnalyzer.analyze(url: url)
             show(result)
-            loadedTrack = await TrackMetadata.load(from: url, duration: result.duration)
+            var details = await TrackMetadata.load(from: url, duration: result.duration)
+            details.key = result.key
+            details.bpm = result.bpm
+            loadedTrack = details
         } catch {
             errorMessage = error.localizedDescription
         }

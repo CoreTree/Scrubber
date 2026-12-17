@@ -26,6 +26,10 @@ nonisolated struct SpectrumAnalysis: Sendable {
     let duration: Double
     /// Evenly spaced columns, `SpectrumAnalyzer.columnsPerSecond` per second, in time order.
     let slices: [SpectrumSlice]
+    /// The track's estimated key, or `nil` if it couldn't be detected (e.g. silence).
+    var key: MusicalKey? = nil
+    /// The track's estimated tempo in beats per minute, or `nil` if it's too short or has no clear beat.
+    var bpm: Double? = nil
 }
 
 /// Reads an audio file once, from start to finish, and finds the dominant frequency
@@ -45,6 +49,8 @@ nonisolated enum SpectrumAnalyzer {
     /// Upper edges of the low and mid bands, in hertz. Everything above `midBandTop` is "high".
     static let lowBandTop: Double = 250
     static let midBandTop: Double = 4_000
+    /// Every Nth column (0.1 s apart) also feeds key detection; the key doesn't change that fast.
+    static let keyColumnStride = 15
     /// Frames read from disk at a time.
     private static let readChunkFrames: AVAudioFrameCount = 65_536
     
@@ -113,7 +119,13 @@ nonisolated enum SpectrumAnalyzer {
         let binWidth = sampleRate / Double(fftSize)
         let firstBin = max(1, Int((minimumFrequency / binWidth).rounded(.up)))
         let searchCount = vDSP_Length(halfSize - firstBin)
-        
+
+        // Key detection uses a longer window than the waveform, centred on the same columns.
+        guard let chroma = ChromaAccumulator(sampleRate: sampleRate) else { throw AnalyzerError.setupFailed }
+        let keyHalf = ChromaAccumulator.windowSize / 2
+        // How far either side of a column's centre the samples are still needed.
+        let reach = max(halfSize, keyHalf)
+
         // Reused for every column to avoid allocating 27,000+ arrays.
         var segment = [Float](repeating: 0, count: fftSize)
         var windowed = [Float](repeating: 0, count: fftSize)
@@ -140,17 +152,17 @@ nonisolated enum SpectrumAnalyzer {
             let windowStart = centre - halfSize
             let leadingZeros = max(0, -windowStart)
             let readFrom = max(windowStart, 0)
-            let windowEnd = windowStart + fftSize
-            
+
             // Forget samples this and later columns no longer need, in large batches.
-            let finished = readFrom - pendingStart
+            let keepFrom = max(centre - reach, 0)
+            let finished = keepFrom - pendingStart
             if finished >= Int(readChunkFrames) {
                 pending.removeFirst(min(finished, pending.count))
-                pendingStart = readFrom
+                pendingStart = keepFrom
             }
-            
-            // Read more of the file until this whole window is available, or the file ends.
-            while pendingStart + pending.count < windowEnd, file.framePosition < file.length {
+
+            // Read more of the file until every window around this column is available, or the file ends.
+            while pendingStart + pending.count < centre + reach, file.framePosition < file.length {
                 try file.read(into: readBuffer, frameCount: readChunkFrames)
                 let frames = Int(readBuffer.frameLength)
                 if frames == 0 { break }
@@ -191,6 +203,16 @@ nonisolated enum SpectrumAnalyzer {
                     vDSP_maxvi(base + firstBin, 1, &peakPower, &peakIndex, searchCount)
                 }
                 frequency = Double(firstBin + Int(peakIndex)) * binWidth
+
+                // Feed key detection, skipping the edges of the file where the long window doesn't fit.
+                let keyStart = centre - keyHalf - pendingStart
+                if index.isMultiple(of: keyColumnStride), centre - keyHalf >= 0,
+                   keyStart + ChromaAccumulator.windowSize <= pending.count {
+                    pending.withUnsafeBufferPointer { samples in
+                        guard let base = samples.baseAddress else { return }
+                        chroma.add(base + keyStart)
+                    }
+                }
             }
             
             // Band amplitudes from the middle `bandFFTSize` samples of the same (centred) window.
@@ -230,9 +252,10 @@ nonisolated enum SpectrumAnalyzer {
             ))
         }
         
-        return SpectrumAnalysis(duration: duration, slices: slices)
+        return SpectrumAnalysis(duration: duration, slices: slices, key: chroma.detectKey(),
+                                bpm: TempoEstimator.estimate(from: slices))
     }
-    
+
     /// Mixes `frames` frames of `buffer` down to mono and appends them to `samples`.
     private static func appendMono(from buffer: AVAudioPCMBuffer,
                                    frames: Int,
