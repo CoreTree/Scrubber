@@ -30,8 +30,20 @@ struct WaveformView: View {
     /// are grouped into one bar, which keeps the chart fast when showing the whole track.
     private static let maxDisplayBars = 1200
     
+    /// Loudness highlighting. Each bar's loudest moment is compared with the track's own loud
+    /// parts (`referencePercentile` of all non-silent columns), so quiet masters still show peaks.
+    /// Quiet bars fade towards `minBrightness`; bars at or above `peakThreshold` get a white core.
+    private static let referencePercentile = 0.98
+    private static let minBrightness = 0.35
+    private static let peakThreshold: Float = 0.8
+    
     /// The whole track, analysed at `SpectrumAnalyzer.columnsPerSecond`.
     @State private var analysis: SpectrumAnalysis?
+    /// The level counted as "full loudness" for `analysis`. Worked out once per track.
+    @State private var referenceLevel: Float = 1
+    /// The band amplitude counted as full height in Bands mode. Worked out once per track.
+    @State private var bandReference: Float = 1
+    @State private var displayMode: DisplayMode = .bands
     @State private var errorMessage: String?
     @State private var trackName: String = Self.fileName
     @State private var isBrowsing = false
@@ -43,6 +55,9 @@ struct WaveformView: View {
     @State private var zoomBase: ClosedRange<Double>?
     @State private var panBase: Double?
     
+    /// Plays the audio file behind the waveform, when one is available.
+    @State private var player = TrackPlayer()
+    
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -51,6 +66,13 @@ struct WaveformView: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Spacer()
+                Picker("Display", selection: $displayMode) {
+                    ForEach(DisplayMode.allCases, id: \.self) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
                 #if os(iOS)
                 // Always available, so another track can be picked while the default is showing.
                 Button("Browse…", systemImage: "folder") {
@@ -79,6 +101,10 @@ struct WaveformView: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            
+            if analysis != nil {
+                TransportBar(player: player)
+            }
         }
         .padding()
         .background(Color(white: 0.06))
@@ -99,19 +125,55 @@ struct WaveformView: View {
         let domain = visibleDomain(for: analysis)
         let bars = Self.displayBars(for: analysis.slices, in: domain)
         let heights = Self.smoothed(bars.map(\.position))
+        let reference = max(referenceLevel, .leastNonzeroMagnitude)
+        
+        let bandScale = max(bandReference, .leastNonzeroMagnitude)
         
         return Chart {
+            if displayMode == .bands {
+                // Three mirrored loudness envelopes, one per band, layered largest at the back so
+                // every band stays visible. Each band's height is its loudest moment within the
+                // bar, so attacks stay sharp.
+                ForEach(bars.indices, id: \.self) { index in
+                    let bar = bars[index]
+                    let layers = Band.allCases.sorted { bar.amplitude(of: $0) > bar.amplitude(of: $1) }
+                    ForEach(layers, id: \.self) { band in
+                        let height = Double(min(bar.amplitude(of: band) / bandScale, 1))
+                        RectangleMark(
+                            xStart: .value("Start", bar.start),
+                            xEnd: .value("End", bar.end),
+                            yStart: .value("Amplitude", -height),
+                            yEnd: .value("Amplitude", height)
+                        )
+                        .foregroundStyle(band.color)
+                    }
+                }
+            } else {
             ForEach(bars.indices, id: \.self) { index in
                 let bar = bars[index]
                 // Each bar extends the same distance above and below the centre line.
                 let height = heights[index]
+                // How loud this bar is compared with the track's loud parts (0...1).
+                let loudness = min(bar.level / reference, 1)
                 RectangleMark(
                     xStart: .value("Start", bar.start),
                     xEnd: .value("End", bar.end),
                     yStart: .value("Frequency", -height),
                     yEnd: .value("Frequency", height)
                 )
-                .foregroundStyle(Self.color(forPosition: height))
+                .foregroundStyle(Self.color(forPosition: height, loudness: loudness))
+                
+                // Peaks: a white core through the middle of the loudest bars.
+                if loudness >= Self.peakThreshold {
+                    RectangleMark(
+                        xStart: .value("Start", bar.start),
+                        xEnd: .value("End", bar.end),
+                        yStart: .value("Frequency", -height * 0.5),
+                        yEnd: .value("Frequency", height * 0.5)
+                    )
+                    .foregroundStyle(.white.opacity(0.85))
+                }
+            }
             }
             
             // The time axis, running through the middle of the chart.
@@ -125,20 +187,27 @@ struct WaveformView: View {
         .chartOverlay { proxy in
             GeometryReader { geometry in
                 let plotFrame = proxy.plotFrame.map { geometry[$0] } ?? geometry.frame(in: .local)
-                Rectangle()
-                    .fill(.clear)
-                    .contentShape(Rectangle())
-                    .gesture(panGesture(analysis: analysis, plotWidth: plotFrame.width))
-                    .simultaneousGesture(zoomGesture(analysis: analysis, plotFrame: plotFrame))
-                    .onTapGesture(count: 2) {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            visibleStart = 0
-                            visibleLength = nil
+                ZStack {
+                    Rectangle()
+                        .fill(.clear)
+                        .contentShape(Rectangle())
+                        .gesture(panGesture(analysis: analysis, plotWidth: plotFrame.width))
+                        .simultaneousGesture(zoomGesture(analysis: analysis, plotFrame: plotFrame))
+                        .onTapGesture(count: 2) {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                visibleStart = 0
+                                visibleLength = nil
+                            }
                         }
-                    }
+                    
+                    // A separate view, so only the playhead redraws as the track plays.
+                    PlayheadView(player: player, proxy: proxy, plotFrame: plotFrame)
+                        .allowsHitTesting(false)
+                }
             }
         }
-        // Y values are log positions (0 = 20 Hz, 1 = 20 kHz), mirrored about the centre.
+        // Y values are mirrored about the centre: log frequency positions (0 = 20 Hz, 1 = 20 kHz)
+        // in Frequency mode, or band amplitudes (0 = silent, 1 = the track's loud parts) in Bands mode.
         .chartYScale(domain: -1...1)
         .chartXAxis {
             AxisMarks(position: .top) { value in
@@ -151,17 +220,20 @@ struct WaveformView: View {
             }
         }
         .chartYAxis {
-            AxisMarks(values: Self.yAxisTicks) { value in
-                AxisGridLine().foregroundStyle(.gray.opacity(0.3))
-                AxisValueLabel {
-                    if let position = value.as(Double.self) {
-                        Text(Self.hzLabel(forPosition: position))
+            // Hz labels only make sense in Frequency mode; Bands mode shows loudness instead.
+            if displayMode == .frequency {
+                AxisMarks(values: Self.yAxisTicks) { value in
+                    AxisGridLine().foregroundStyle(.gray.opacity(0.3))
+                    AxisValueLabel {
+                        if let position = value.as(Double.self) {
+                            Text(Self.hzLabel(forPosition: position))
+                        }
                     }
                 }
             }
         }
         .chartXAxisLabel("Time", position: .top)
-        .chartYAxisLabel("Hz")
+        .chartYAxisLabel(displayMode == .frequency ? "Hz" : "")
     }
     
     // MARK: - Zooming and panning
@@ -222,14 +294,21 @@ struct WaveformView: View {
     private func load() async {
         // Show the saved analysis of the default track straight away. It's bundled with the app,
         // so this works even when the audio file isn't on the device.
+//        let url = URL.documentsDirectory.appending(path: Self.fileName)
+        let url = URL(filePath: "/Users/lynx/Music/Beatport/WAV/Subtronics - Bird Phone (Original Mix).wav")
+        
         if let saved = SpectrumAnalysis.bundledDefault() {
             trackName = Self.defaultTrackName
-            analysis = saved
+            show(saved)
+            // Playback needs the actual audio, which may not be on this device. Try the track path,
+            // then the Documents folder; if neither exists the waveform still shows, just without playback.
+            let candidates = [url, URL.documentsDirectory.appending(path: Self.fileName)]
+            for candidate in candidates where FileManager.default.fileExists(atPath: candidate.path(percentEncoded: false)) {
+                if (try? player.load(candidate)) != nil { break }
+            }
             return
         }
         
-//        let url = URL.documentsDirectory.appending(path: Self.fileName)
-        let url = URL(filePath: "/Users/lynx/Music/Beatport/WAV/Subtronics - Bird Phone (Original Mix).wav")
         await analyze(url)
     }
     
@@ -241,6 +320,9 @@ struct WaveformView: View {
         visibleLength = nil
         trackName = url.lastPathComponent
         
+        // Load for playback too. If that fails the waveform can still be shown.
+        try? player.load(url)
+        
         // Files picked from outside the app's sandbox need temporary permission to read.
         // The whole track is analysed up front, so it's only needed while that runs.
         let isSecurityScoped = url.startAccessingSecurityScopedResource()
@@ -249,7 +331,7 @@ struct WaveformView: View {
         }
         
         do {
-            analysis = try await SpectrumAnalyzer.analyze(url: url)
+            show(try await SpectrumAnalyzer.analyze(url: url))
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -274,8 +356,36 @@ struct WaveformView: View {
     }
     
     /// Maps a frequency onto a blue (low) → red (high) hue, spaced logarithmically.
-    private static func color(forPosition position: Double) -> Color {
-        Color(hue: 0.66 * (1 - position), saturation: 0.85, brightness: 1)
+    /// Louder bars are brighter, so busy sections of the track stand out.
+    private static func color(forPosition position: Double, loudness: Float) -> Color {
+        let brightness = minBrightness + (1 - minBrightness) * Double(loudness)
+        return Color(hue: 0.66 * (1 - position), saturation: 0.85, brightness: brightness)
+    }
+    
+    /// The level treated as full loudness: the `referencePercentile` of non-silent column levels.
+    /// Using a high percentile rather than the single loudest column stops one spike from
+    /// making the rest of the track look dim.
+    private static func referenceLevel(for analysis: SpectrumAnalysis) -> Float {
+        let levels = analysis.slices.lazy.filter { $0.frequency > 0 }.map(\.level).sorted()
+        guard !levels.isEmpty else { return 1 }
+        let index = min(levels.count - 1, Int(Double(levels.count - 1) * referencePercentile))
+        return max(levels[index], .leastNonzeroMagnitude)
+    }
+    
+    /// The band amplitude treated as full height: the `referencePercentile` of each non-silent
+    /// column's loudest band, so a single spike doesn't flatten the rest of the track.
+    private static func bandReference(for analysis: SpectrumAnalysis) -> Float {
+        let peaks = analysis.slices.lazy.filter { $0.frequency > 0 }.map { max($0.low, $0.mid, $0.high) }.sorted()
+        guard !peaks.isEmpty else { return 1 }
+        let index = min(peaks.count - 1, Int(Double(peaks.count - 1) * referencePercentile))
+        return max(peaks[index], .leastNonzeroMagnitude)
+    }
+    
+    /// Shows `newAnalysis` and works out its loudness references.
+    private func show(_ newAnalysis: SpectrumAnalysis) {
+        referenceLevel = Self.referenceLevel(for: newAnalysis)
+        bandReference = Self.bandReference(for: newAnalysis)
+        analysis = newAnalysis
     }
     
     /// One drawn bar: a group of neighbouring columns and their combined height.
@@ -284,6 +394,41 @@ struct WaveformView: View {
         let end: Double
         /// Log position (0...1) of the group's median frequency.
         let position: Double
+        /// The loudest column level in the group, so short peaks aren't averaged away.
+        let level: Float
+        /// The loudest amplitude of each band within the group.
+        let low: Float
+        let mid: Float
+        let high: Float
+        
+        func amplitude(of band: Band) -> Float {
+            switch band {
+            case .low: low
+            case .mid: mid
+            case .high: high
+            }
+        }
+    }
+    
+    /// How the waveform's height is drawn.
+    enum DisplayMode: String, CaseIterable {
+        /// Loudness of the low, mid and high bands, layered.
+        case bands = "Bands"
+        /// The dominant frequency on a log scale.
+        case frequency = "Frequency"
+    }
+    
+    /// The frequency bands drawn in Bands mode, in back-to-front order.
+    fileprivate enum Band: CaseIterable {
+        case low, mid, high
+        
+        var color: Color {
+            switch self {
+            case .low: Color(hue: 0.62, saturation: 0.80, brightness: 0.85)   // blue
+            case .mid: Color(hue: 0.38, saturation: 0.70, brightness: 0.80)   // green
+            case .high: Color(hue: 0.50, saturation: 0.12, brightness: 1.0)   // pale, near white
+            }
+        }
     }
     
     /// Groups the columns inside `domain` into at most `maxDisplayBars` bars. Each bar uses the
@@ -301,15 +446,17 @@ struct WaveformView: View {
         
         for groupStart in stride(from: first, to: last, by: groupSize) {
             let groupEnd = min(groupStart + groupSize, last)
-            let positions = columns[groupStart..<groupEnd]
-                .filter { $0.frequency > 0 }
-                .map { logPosition(for: $0.frequency) }
-                .sorted()
+            let voiced = columns[groupStart..<groupEnd].filter { $0.frequency > 0 }
+            let positions = voiced.map { logPosition(for: $0.frequency) }.sorted()
             guard !positions.isEmpty else { continue }
             bars.append(DisplayBar(
                 start: columns[groupStart].startTime,
                 end: columns[groupEnd - 1].endTime,
-                position: positions[positions.count / 2]
+                position: positions[positions.count / 2],
+                level: voiced.map(\.level).max() ?? 0,
+                low: voiced.map(\.low).max() ?? 0,
+                mid: voiced.map(\.mid).max() ?? 0,
+                high: voiced.map(\.high).max() ?? 0
             ))
         }
         return bars
@@ -335,6 +482,69 @@ struct WaveformView: View {
     private static func timeString(_ seconds: Double) -> String {
         let total = Int(seconds)
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+// MARK: - Playback
+
+extension WaveformView {
+    /// A vertical line at the current playback position. Only this view reads `currentTime`,
+    /// so the chart itself doesn't redraw 30 times a second while the track plays.
+    fileprivate struct PlayheadView: View {
+        let player: TrackPlayer
+        let proxy: ChartProxy
+        let plotFrame: CGRect
+        
+        var body: some View {
+            // `position(forX:)` is relative to the plot area; hide the line when it's outside
+            // the zoomed-in window.
+            if player.isLoaded,
+               let x = proxy.position(forX: player.currentTime),
+               x >= 0, x <= plotFrame.width {
+                Rectangle()
+                    .fill(.white)
+                    .frame(width: 2, height: plotFrame.height)
+                    .position(x: plotFrame.minX + x, y: plotFrame.midY)
+            }
+        }
+    }
+    
+    /// Play/pause, the current and total time, and a slider for scrubbing through the track.
+    fileprivate struct TransportBar: View {
+        let player: TrackPlayer
+        
+        var body: some View {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 12) {
+                    Button(player.isPlaying ? "Pause" : "Play",
+                           systemImage: player.isPlaying ? "pause.fill" : "play.fill") {
+                        player.togglePlayback()
+                    }
+                    .labelStyle(.iconOnly)
+                    .font(.title2)
+                    
+                    Text(WaveformView.timeString(player.currentTime))
+                        .monospacedDigit()
+                    
+                    Slider(
+                        value: Binding(get: { player.currentTime }, set: { player.seek(to: $0) }),
+                        in: 0...max(player.duration, 0.1)
+                    )
+                    
+                    Text(WaveformView.timeString(player.duration))
+                        .monospacedDigit()
+                }
+                .font(.caption)
+                .foregroundStyle(.white)
+                .disabled(!player.isLoaded)
+                
+                if !player.isLoaded {
+                    Text("Audio file not found on this device. Use the folder button to pick it and play.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 }
 

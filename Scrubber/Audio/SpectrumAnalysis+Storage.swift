@@ -10,10 +10,13 @@ import Foundation
 /// Layout (all little-endian):
 /// - `UInt32` magic "SCWF", `UInt32` format version
 /// - `Float64` columns per second, `Float64` duration in seconds, `UInt32` column count
-/// - per column: `Float32` dominant frequency (Hz, 0 = silent), `Float32` RMS level
+/// - per column: `Float32` dominant frequency (Hz, 0 = silent), `Float32` RMS level,
+///   then `Float32` low, mid and high band amplitudes
 nonisolated extension SpectrumAnalysis {
     private static let magic: UInt32 = 0x5343_5746 // "SCWF"
-    private static let formatVersion: UInt32 = 1
+    /// Version 2 added the three band amplitudes. Version 1 files are rejected.
+    private static let formatVersion: UInt32 = 2
+    private static let bytesPerColumn = 5 * MemoryLayout<Float32>.size
     
     /// The bundled analysis shown when the app opens.
     static let defaultResourceName = "DefaultWaveform"
@@ -34,7 +37,7 @@ nonisolated extension SpectrumAnalysis {
     /// The analysis in the binary format described above.
     func encoded() -> Data {
         var data = Data()
-        data.reserveCapacity(28 + slices.count * 8)
+        data.reserveCapacity(28 + slices.count * Self.bytesPerColumn)
         
         func append<T: FixedWidthInteger>(_ value: T) {
             withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
@@ -48,6 +51,9 @@ nonisolated extension SpectrumAnalysis {
         for slice in slices {
             append(Float(slice.frequency).bitPattern)
             append(slice.level.bitPattern)
+            append(slice.low.bitPattern)
+            append(slice.mid.bitPattern)
+            append(slice.high.bitPattern)
         }
         return data
     }
@@ -77,7 +83,7 @@ nonisolated extension SpectrumAnalysis {
         guard columnsPerSecond == SpectrumAnalyzer.columnsPerSecond else {
             throw StorageError.columnRateMismatch(columnsPerSecond)
         }
-        guard duration >= 0, data.endIndex - offset == count * 8 else {
+        guard duration >= 0, data.endIndex - offset == count * Self.bytesPerColumn else {
             throw StorageError.invalidData
         }
         
@@ -86,12 +92,18 @@ nonisolated extension SpectrumAnalysis {
         for index in 0..<count {
             let frequency = Float(bitPattern: try read(UInt32.self))
             let level = Float(bitPattern: try read(UInt32.self))
+            let low = Float(bitPattern: try read(UInt32.self))
+            let mid = Float(bitPattern: try read(UInt32.self))
+            let high = Float(bitPattern: try read(UInt32.self))
             slices.append(SpectrumSlice(
                 id: index,
                 startTime: Double(index) / columnsPerSecond,
                 endTime: min(duration, Double(index + 1) / columnsPerSecond),
                 frequency: Double(frequency),
-                level: level
+                level: level,
+                low: low,
+                mid: mid,
+                high: high
             ))
         }
         self.init(duration: duration, slices: slices)

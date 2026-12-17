@@ -15,6 +15,11 @@ nonisolated struct SpectrumSlice: Identifiable, Sendable {
     let frequency: Double
     /// RMS level of the analysis window (0...1).
     let level: Float
+    /// Amplitude of the low (bass), mid and high bands around this column, from a short window
+    /// so drum hits keep their sharp attack. Roughly 0...1; `0` when silent.
+    let low: Float
+    let mid: Float
+    let high: Float
 }
 
 nonisolated struct SpectrumAnalysis: Sendable {
@@ -34,6 +39,12 @@ nonisolated enum SpectrumAnalyzer {
     static let silenceThreshold: Float = 0.005
     /// Ignore the DC offset and sub-audible rumble.
     static let minimumFrequency: Double = 20
+    /// Samples per window for the band amplitudes. Much shorter than `fftSize` (~23 ms at 44.1 kHz),
+    /// so transients like kicks stay sharp instead of being smeared over ~93 ms.
+    static let bandFFTSize = 1024
+    /// Upper edges of the low and mid bands, in hertz. Everything above `midBandTop` is "high".
+    static let lowBandTop: Double = 250
+    static let midBandTop: Double = 4_000
     /// Frames read from disk at a time.
     private static let readChunkFrames: AVAudioFrameCount = 65_536
     
@@ -69,10 +80,30 @@ nonisolated enum SpectrumAnalyzer {
             return SpectrumAnalysis(duration: duration, slices: [])
         }
         guard let readBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: readChunkFrames),
-              let dft = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(fftSize), .FORWARD) else {
+              let dft = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(fftSize), .FORWARD),
+              let bandDFT = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(bandFFTSize), .FORWARD) else {
             throw AnalyzerError.setupFailed
         }
-        defer { vDSP_DFT_DestroySetup(dft) }
+        defer {
+            vDSP_DFT_DestroySetup(dft)
+            vDSP_DFT_DestroySetup(bandDFT)
+        }
+        
+        // Short-window band analysis: which bins belong to the low, mid and high bands.
+        var bandWindow = [Float](repeating: 0, count: bandFFTSize)
+        vDSP_hann_window(&bandWindow, vDSP_Length(bandFFTSize), Int32(vDSP_HANN_NORM))
+        let bandHalf = bandFFTSize / 2
+        let bandBinWidth = sampleRate / Double(bandFFTSize)
+        let lowBins = 1..<max(2, Int(lowBandTop / bandBinWidth) + 1)
+        let midBins = lowBins.upperBound..<max(lowBins.upperBound + 1, Int(midBandTop / bandBinWidth) + 1)
+        let highBins = midBins.upperBound..<bandHalf
+        // Converts a band's summed bin power into an amplitude where a full-scale sine is ~1.
+        let bandScale = 4 / Float(bandFFTSize)
+        var bandWindowed = [Float](repeating: 0, count: bandFFTSize)
+        let bandImagIn = [Float](repeating: 0, count: bandFFTSize)
+        var bandRealOut = [Float](repeating: 0, count: bandFFTSize)
+        var bandImagOut = [Float](repeating: 0, count: bandFFTSize)
+        var bandPowers = [Float](repeating: 0, count: bandHalf)
         
         // A Hann window reduces spectral leakage between neighbouring bins.
         var window = [Float](repeating: 0, count: fftSize)
@@ -162,12 +193,40 @@ nonisolated enum SpectrumAnalyzer {
                 frequency = Double(firstBin + Int(peakIndex)) * binWidth
             }
             
+            // Band amplitudes from the middle `bandFFTSize` samples of the same (centred) window.
+            var low: Float = 0, mid: Float = 0, high: Float = 0
+            if level >= silenceThreshold {
+                segment.withUnsafeBufferPointer { samples in
+                    bandWindow.withUnsafeBufferPointer { window in
+                        bandWindowed.withUnsafeMutableBufferPointer { output in
+                            guard let source = samples.baseAddress, let weights = window.baseAddress,
+                                  let target = output.baseAddress else { return }
+                            vDSP_vmul(source + (halfSize - bandHalf), 1, weights, 1, target, 1, vDSP_Length(bandFFTSize))
+                        }
+                    }
+                }
+                vDSP_DFT_Execute(bandDFT, bandWindowed, bandImagIn, &bandRealOut, &bandImagOut)
+                bandRealOut.withUnsafeMutableBufferPointer { real in
+                    bandImagOut.withUnsafeMutableBufferPointer { imag in
+                        guard let realp = real.baseAddress, let imagp = imag.baseAddress else { return }
+                        var complex = DSPSplitComplex(realp: realp, imagp: imagp)
+                        vDSP_zvmags(&complex, 1, &bandPowers, 1, vDSP_Length(bandHalf))
+                    }
+                }
+                low = bandScale * sqrt(vDSP.sum(bandPowers[lowBins]))
+                mid = bandScale * sqrt(vDSP.sum(bandPowers[midBins]))
+                high = bandScale * sqrt(vDSP.sum(bandPowers[highBins]))
+            }
+            
             slices.append(SpectrumSlice(
                 id: index,
                 startTime: Double(index) / columnsPerSecond,
                 endTime: min(duration, Double(index + 1) / columnsPerSecond),
                 frequency: frequency,
-                level: level
+                level: level,
+                low: low,
+                mid: mid,
+                high: high
             ))
         }
         
