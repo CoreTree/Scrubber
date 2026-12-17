@@ -15,6 +15,9 @@ struct LibraryCollectionView: View {
     /// The track whose details are open. Setting it pushes `SongDetailView`.
     @State private var editingTrack: BrowserTrack?
     @State private var isImporting = false
+    /// A tapped track with no audio file, explained in an alert.
+    @State private var unplayableTrack: BrowserTrack?
+    @Environment(\.loadInWaveform) private var loadInWaveformAction
     @Environment(\.modelContext) private var modelContext
     /// The saved table setup. Empty until a preference is first changed.
     @Query private var preferences: [CollectionPreferences]
@@ -39,9 +42,19 @@ struct LibraryCollectionView: View {
                         ForEach(tracks) { track in
                             TrackRow(track: track, columns: columns, isSelected: selection == track.id)
                                 .contentShape(Rectangle())
+                                // Select, showing the Load bar; tap again to deselect.
                                 .onTapGesture {
-                                    selection = track.id
-                                    editingTrack = track
+                                    selection = selection == track.id ? nil : track.id
+                                }
+                                .contextMenu {
+                                    Button("Load to Waveform", systemImage: "waveform") {
+                                        selection = track.id
+                                        loadInWaveform(track)
+                                    }
+                                    Button("Song Details", systemImage: "info.circle") {
+                                        selection = track.id
+                                        editingTrack = track
+                                    }
                                 }
                         }
                     } header: {
@@ -51,9 +64,17 @@ struct LibraryCollectionView: View {
                 .background(BrowserTheme.separator)
             }
             .background(BrowserTheme.rowBackground)
+
+            if let selected = tracks.first(where: { $0.id == selection }) {
+                SelectedTrackBar(track: selected) {
+                    loadInWaveform(selected)
+                } onDetails: {
+                    editingTrack = selected
+                }
+            }
         }
         .background(BrowserTheme.separator)
-        // Tapping a row opens its details in the surrounding NavigationStack.
+        // Details open in the surrounding NavigationStack.
         .navigationDestination(item: $editingTrack) { track in
             SongDetailView(track: track)
         }
@@ -77,6 +98,16 @@ struct LibraryCollectionView: View {
         }
         .sheet(isPresented: $isImporting) {
             ImportFromUSBView()
+        }
+        .noAudioFileAlert(for: $unplayableTrack)
+    }
+
+    /// Shows `track` in the waveform view, or explains why it can't.
+    private func loadInWaveform(_ track: BrowserTrack) {
+        if let request = track.waveformRequest {
+            loadInWaveformAction(request)
+        } else {
+            unplayableTrack = track
         }
     }
 

@@ -7,12 +7,32 @@ import Charts
 import Playgrounds
 import UniformTypeIdentifiers
 
+/// A collection track to show in the waveform view.
+struct WaveformLoadRequest: Equatable {
+    /// New for every request, so tapping the same song again reloads it.
+    let id = UUID()
+    let bookmark: Data
+    /// The collection's details, used instead of the file's tags so the loaded track still
+    /// matches its collection entry.
+    let title: String
+    let artist: String
+    let album: String
+    let genre: String
+}
+
+extension EnvironmentValues {
+    /// Loads a collection track into the waveform view. Set by `ContentView`.
+    @Entry var loadInWaveform: (WaveformLoadRequest) -> Void = { _ in }
+}
+
 /// Shows the dominant frequency of a track over time as a bar graph.
 struct WaveformView: View {
     /// Details of the track currently shown, for the parent view (e.g. to add it to the library).
     /// `nil` while loading or when nothing could be loaded.
     @Binding var loadedTrack: TrackMetadata?
-    
+    /// Set to load a track from the collection.
+    var request: WaveformLoadRequest? = nil
+
     /// For now the track is loaded by name from the app's Documents folder, which appears
     /// in the Files app under On My iPhone › Scrubber.
     static let fileName = "Subtronics-BirdPhone.wav"
@@ -61,7 +81,7 @@ struct WaveformView: View {
     
     /// Plays the audio file behind the waveform, when one is available.
     @State private var player = TrackPlayer()
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -113,6 +133,9 @@ struct WaveformView: View {
         .padding()
         .background(Color(white: 0.06))
         .task { await load() }
+        .task(id: request?.id) {
+            if let request { await load(request) }
+        }
         #if os(iOS)
         .fileImporter(isPresented: $isBrowsing, allowedContentTypes: [.audio]) { result in
             switch result {
@@ -328,25 +351,44 @@ struct WaveformView: View {
         await analyze(url)
     }
     
-    /// Analyses `url` and resets the zoom. Used for both the default track and picked files.
-    private func analyze(_ url: URL) async {
+    /// Loads a track tapped in the collection, keeping the collection's title and artist.
+    private func load(_ request: WaveformLoadRequest) async {
+        var isStale = false
+        guard let url = try? URL(resolvingBookmarkData: request.bookmark, bookmarkDataIsStale: &isStale) else {
+            errorMessage = "Couldn't find the audio file for \(request.title)."
+            return
+        }
+        let name = request.artist.isEmpty ? request.title : "\(request.artist) - \(request.title)"
+        await analyze(url, name: name) { details in
+            details.title = request.title
+            details.artist = request.artist
+            details.album = request.album
+            details.genre = request.genre
+        }
+    }
+
+    /// Analyses `url` and resets the zoom. Used for the default track, picked files and
+    /// collection tracks. `name` is shown above the waveform (the file name if `nil`), and
+    /// `adjust` can change the details before they're published.
+    private func analyze(_ url: URL, name: String? = nil, adjust: (inout TrackMetadata) -> Void = { _ in }) async {
         analysis = nil
         loadedTrack = nil
         errorMessage = nil
         visibleStart = 0
         visibleLength = nil
-        trackName = url.lastPathComponent
-        
-        // Load for playback too. If that fails the waveform can still be shown.
+        trackName = name ?? url.lastPathComponent
+
+        // Load for playback too (the player keeps its own access to the file). If that fails
+        // the waveform can still be shown.
         try? player.load(url)
-        
+
         // Files picked from outside the app's sandbox need temporary permission to read.
         // The whole track is analysed up front, so it's only needed while that runs.
         let isSecurityScoped = url.startAccessingSecurityScopedResource()
         defer {
             if isSecurityScoped { url.stopAccessingSecurityScopedResource() }
         }
-        
+
         do {
             let result = try await SpectrumAnalyzer.analyze(url: url)
             show(result)
@@ -355,6 +397,7 @@ struct WaveformView: View {
             details.bpm = result.bpm
             // Made while access is held, so the bookmark keeps permission to read the file later.
             details.sourceBookmark = try? url.bookmarkData()
+            adjust(&details)
             loadedTrack = details
         } catch {
             errorMessage = error.localizedDescription

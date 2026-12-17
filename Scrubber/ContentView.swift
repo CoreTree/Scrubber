@@ -12,13 +12,15 @@ struct ContentView: View {
     @Query private var libraryTracks: [BrowserTrack]
     /// The track currently shown in the waveform view.
     @State private var loadedTrack: TrackMetadata?
-    
+    /// The collection track most recently tapped, for the waveform view to load.
+    @State private var waveformRequest: WaveformLoadRequest?
+
     private let screenWidth = UIScreen.current?.bounds.width
     var body: some View {
         GeometryReader { geometry in
             let isPortrait = geometry.size.height > geometry.size.width
             VStack {
-                WaveformView(loadedTrack: $loadedTrack)
+                WaveformView(loadedTrack: $loadedTrack, request: waveformRequest)
                     // In landscape, leave the waveform's height flexible as before.
                     .frame(height: isPortrait ? geometry.size.height * Self.waveformPortraitFraction : nil)
                 
@@ -65,6 +67,7 @@ struct ContentView: View {
                     .frame(width: screenWidth, height: 2, alignment: .center)
                     .backgroundStyle(Color.gray)
                 TrackBrowser()
+                    .environment(\.loadInWaveform, { waveformRequest = $0 })
             }
         }
         .onChange(of: loadedTrack) { relinkLoadedTrack() }

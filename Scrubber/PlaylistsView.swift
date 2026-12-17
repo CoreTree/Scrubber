@@ -128,6 +128,13 @@ struct PlaylistDetailView: View {
     @Query private var preferences: [CollectionPreferences]
     @State private var isAddingSongs = false
     @State private var isExporting = false
+    /// The selected slot (not track, since a track can appear more than once).
+    @State private var selection: PersistentIdentifier?
+    /// The track whose details are open. Setting it pushes `SongDetailView`.
+    @State private var editingTrack: BrowserTrack?
+    /// A track with no audio file, explained in an alert.
+    @State private var unplayableTrack: BrowserTrack?
+    @Environment(\.loadInWaveform) private var loadInWaveformAction
 
     private var columns: [TrackColumn] {
         preferences.first?.visibleColumns ?? TrackColumn.allCases
@@ -149,7 +156,22 @@ struct PlaylistDetailView: View {
             List {
                 ForEach(entries) { entry in
                     if let track = entry.track {
-                        TrackRow(track: track, columns: columns, isSelected: false)
+                        TrackRow(track: track, columns: columns, isSelected: selection == entry.persistentModelID)
+                            .contentShape(Rectangle())
+                            // Select, showing the Load bar; tap again to deselect.
+                            .onTapGesture {
+                                selection = selection == entry.persistentModelID ? nil : entry.persistentModelID
+                            }
+                            .contextMenu {
+                                Button("Load to Waveform", systemImage: "waveform") {
+                                    selection = entry.persistentModelID
+                                    loadInWaveform(track)
+                                }
+                                Button("Song Details", systemImage: "info.circle") {
+                                    selection = entry.persistentModelID
+                                    editingTrack = track
+                                }
+                            }
                             // A 1 pt black line under each row, edge to edge like the
                             // Collection's; the system separator is inset at the ends.
                             .padding(.bottom, 1)
@@ -182,8 +204,20 @@ struct PlaylistDetailView: View {
                     }
                 }
             }
+
+            if let selected = entries.first(where: { $0.persistentModelID == selection })?.track {
+                SelectedTrackBar(track: selected) {
+                    loadInWaveform(selected)
+                } onDetails: {
+                    editingTrack = selected
+                }
+            }
         }
         .background(BrowserTheme.separator)
+        .navigationDestination(item: $editingTrack) { track in
+            SongDetailView(track: track)
+        }
+        .noAudioFileAlert(for: $unplayableTrack)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("Add Songs", systemImage: "plus") { isAddingSongs = true }
@@ -206,6 +240,15 @@ struct PlaylistDetailView: View {
         }
         .sheet(isPresented: $isExporting) {
             ExportPlaylistsView(preselected: playlist)
+        }
+    }
+
+    /// Shows `track` in the waveform view, or explains why it can't.
+    private func loadInWaveform(_ track: BrowserTrack) {
+        if let request = track.waveformRequest {
+            loadInWaveformAction(request)
+        } else {
+            unplayableTrack = track
         }
     }
 }
