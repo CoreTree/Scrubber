@@ -15,6 +15,8 @@ nonisolated struct TrackMetadata: Equatable, Sendable {
     var key: MusicalKey? = nil
     /// Detected from the audio by `TempoEstimator`, in beats per minute.
     var bpm: Double? = nil
+    /// A bookmark to the audio file, when there is one. Saved with the track for exporting.
+    var sourceBookmark: Data? = nil
 
     /// Details from a file name like "Artist - Title (Mix).wav". Names without " - " become the title.
     static func fromFileName(_ fileName: String, duration: TimeInterval) -> TrackMetadata {

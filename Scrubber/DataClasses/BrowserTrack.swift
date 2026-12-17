@@ -16,6 +16,9 @@ final class BrowserTrack {
     var bpm: Double
     var duration: TimeInterval
     var key: String
+    /// A bookmark to the track's audio file, so it can be copied when exporting.
+    /// `nil` for tracks added before this was recorded, until the file is loaded again.
+    var sourceBookmark: Data? = nil
     /// Every playlist slot holding this track. Deleting the track removes it from those playlists.
     @Relationship(deleteRule: .cascade, inverse: \PlaylistEntry.track)
     var playlistEntries: [PlaylistEntry] = []

@@ -67,6 +67,17 @@ struct ContentView: View {
                 TrackBrowser()
             }
         }
+        .onChange(of: loadedTrack) { relinkLoadedTrack() }
+    }
+
+    /// When a track already in the collection is loaded, remember where its audio file is, so
+    /// tracks added before bookmarks were saved (or whose file moved) can be exported.
+    private func relinkLoadedTrack() {
+        guard let loadedTrack, let bookmark = loadedTrack.sourceBookmark else { return }
+        for track in libraryTracks
+        where track.title == loadedTrack.title && track.artist == loadedTrack.artist && track.sourceBookmark != bookmark {
+            track.sourceBookmark = bookmark
+        }
     }
     
     /// Whether a track with the same title and artist as the loaded one is already in the collection.
@@ -79,7 +90,7 @@ struct ContentView: View {
     /// Either is left empty if it couldn't be detected.
     private func addLoadedTrackToLibrary() {
         guard let loadedTrack, !isLoadedTrackInLibrary else { return }
-        modelContext.insert(BrowserTrack(
+        let track = BrowserTrack(
             title: loadedTrack.title,
             artist: loadedTrack.artist,
             album: loadedTrack.album,
@@ -87,7 +98,9 @@ struct ContentView: View {
             bpm: loadedTrack.bpm ?? 0,
             duration: loadedTrack.duration,
             key: loadedTrack.key?.camelot ?? ""
-        ))
+        )
+        track.sourceBookmark = loadedTrack.sourceBookmark
+        modelContext.insert(track)
     }
 }
 

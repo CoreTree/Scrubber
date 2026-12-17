@@ -317,6 +317,7 @@ struct WaveformView: View {
                     var tagged = await TrackMetadata.load(from: candidate, duration: saved.duration)
                     tagged.key = saved.key
                     tagged.bpm = saved.bpm
+                    tagged.sourceBookmark = try? candidate.bookmarkData()
                     loadedTrack = tagged
                     break
                 }
@@ -352,6 +353,8 @@ struct WaveformView: View {
             var details = await TrackMetadata.load(from: url, duration: result.duration)
             details.key = result.key
             details.bpm = result.bpm
+            // Made while access is held, so the bookmark keeps permission to read the file later.
+            details.sourceBookmark = try? url.bookmarkData()
             loadedTrack = details
         } catch {
             errorMessage = error.localizedDescription

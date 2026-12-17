@@ -18,6 +18,7 @@ struct PlaylistsView: View {
     @State private var nameDraft = ""
     /// The playlist that's open. Setting it pushes `PlaylistDetailView`.
     @State private var openPlaylist: Playlist?
+    @State private var isExporting = false
 
     var body: some View {
         List {
@@ -79,6 +80,13 @@ struct PlaylistsView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button("New Playlist", systemImage: "plus") { startNaming(nil) }
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button("Export to USB", systemImage: "square.and.arrow.up") { isExporting = true }
+                    .disabled(playlists.isEmpty)
+            }
+        }
+        .sheet(isPresented: $isExporting) {
+            ExportPlaylistsView()
         }
         .alert(renamingPlaylist == nil ? "New Playlist" : "Rename Playlist", isPresented: $isNaming) {
             TextField("Name", text: $nameDraft)
@@ -112,6 +120,7 @@ struct PlaylistDetailView: View {
     /// Uses the same column choices as the Collection.
     @Query private var preferences: [CollectionPreferences]
     @State private var isAddingSongs = false
+    @State private var isExporting = false
 
     private var columns: [TrackColumn] {
         preferences.first?.visibleColumns ?? TrackColumn.allCases
@@ -172,6 +181,10 @@ struct PlaylistDetailView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button("Add Songs", systemImage: "plus") { isAddingSongs = true }
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button("Export to USB", systemImage: "square.and.arrow.up") { isExporting = true }
+                    .disabled(entries.isEmpty)
+            }
             ToolbarItem(placement: .secondaryAction) {
                 Toggle("Allow Duplicate Songs", isOn: $playlist.allowsDuplicates)
             }
@@ -183,6 +196,9 @@ struct PlaylistDetailView: View {
         }
         .sheet(isPresented: $isAddingSongs) {
             PlaylistTrackPicker(playlist: playlist)
+        }
+        .sheet(isPresented: $isExporting) {
+            ExportPlaylistsView(preselected: playlist)
         }
     }
 }
