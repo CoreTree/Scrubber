@@ -13,6 +13,9 @@ struct WaveformView: View {
     /// in the Files app under On My iPhone › Scrubber.
     static let fileName = "Subtronics-BirdPhone.wav"
     
+    /// Name shown for the bundled default waveform (`DefaultWaveform.bin`).
+    private static let defaultTrackName = "Subtronics - Bird Phone (Original Mix).wav"
+    
     /// Hz range for the log-scaled Y axis (roughly the range of human hearing).
     private static let minHz: Double = 20
     private static let maxHz: Double = 20_000
@@ -42,9 +45,20 @@ struct WaveformView: View {
     
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(trackName)
-                .font(.headline)
-                .foregroundStyle(.white)
+            HStack {
+                Text(trackName)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer()
+                #if os(iOS)
+                // Always available, so another track can be picked while the default is showing.
+                Button("Browse…", systemImage: "folder") {
+                    isBrowsing = true
+                }
+                .labelStyle(.iconOnly)
+                #endif
+            }
             
             Group {
                 if let analysis {
@@ -206,6 +220,14 @@ struct WaveformView: View {
     }
     
     private func load() async {
+        // Show the saved analysis of the default track straight away. It's bundled with the app,
+        // so this works even when the audio file isn't on the device.
+        if let saved = SpectrumAnalysis.bundledDefault() {
+            trackName = Self.defaultTrackName
+            analysis = saved
+            return
+        }
+        
 //        let url = URL.documentsDirectory.appending(path: Self.fileName)
         let url = URL(filePath: "/Users/lynx/Music/Beatport/WAV/Subtronics - Bird Phone (Original Mix).wav")
         await analyze(url)
