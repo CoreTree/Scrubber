@@ -3,14 +3,14 @@ import Playgrounds
 import Charts
 
 struct ContentView: View {
-    private let screenWidth = UIScreen().bounds.width
+    private let screenWidth = UIScreen.current?.bounds.width
     var body: some View {
         VStack {
             WaveformView()
             Rectangle()
                 .frame(width: screenWidth, height: 2, alignment: .center)
                 .backgroundStyle(Color.gray)
-            
+            TrackBrowser()
         }
     }
 }
@@ -20,6 +20,6 @@ struct ContentView: View {
 }
 
 #Playground {
-    let usb_A = BrowserViewState.USB(volumeName: "A")
+//    let usb_A = BrowserViewState.USB(volumeName: "A")
     print(TrackBrowser.fetchRemovableVolumeNames())
 }
