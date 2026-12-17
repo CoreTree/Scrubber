@@ -26,6 +26,8 @@ struct TrackBrowser: View {
         switch allStates[stateKey] {
         case .Collection:
             LibraryCollectionView()
+        case .Playlists:
+            PlaylistsView()
         #if os(macos)
         case .LocalComputer:
             FolderView(directory: "/")

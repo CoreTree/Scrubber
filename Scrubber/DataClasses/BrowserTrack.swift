@@ -16,7 +16,10 @@ final class BrowserTrack {
     var bpm: Double
     var duration: TimeInterval
     var key: String
-    
+    /// Every playlist slot holding this track. Deleting the track removes it from those playlists.
+    @Relationship(deleteRule: .cascade, inverse: \PlaylistEntry.track)
+    var playlistEntries: [PlaylistEntry] = []
+
     init(title: String,
          artist: String,
          album: String = "",
@@ -52,7 +55,7 @@ extension BrowserTrack {
     static func previewContainer() -> ModelContainer {
         // Previews can't recover from a failed container, so crashing here is acceptable.
         let container = try! ModelContainer(
-            for: BrowserTrack.self, CollectionPreferences.self,
+            for: BrowserTrack.self, CollectionPreferences.self, Playlist.self, PlaylistEntry.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
         for track in makeSamples() {

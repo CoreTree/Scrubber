@@ -9,7 +9,7 @@ import SwiftUI
                 .frame(minWidth: 800, minHeight: 600)
             #endif
         }
-        .modelContainer(for: [BrowserTrack.self, CollectionPreferences.self])
+        .modelContainer(for: [BrowserTrack.self, CollectionPreferences.self, Playlist.self, PlaylistEntry.self])
     }
 }
 
