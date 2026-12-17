@@ -14,7 +14,15 @@ struct LibraryCollectionView: View {
     @State private var selection: BrowserTrack.ID?
     /// The track whose details are open. Setting it pushes `SongDetailView`.
     @State private var editingTrack: BrowserTrack?
-    
+    @Environment(\.modelContext) private var modelContext
+    /// The saved table setup. Empty until a preference is first changed.
+    @Query private var preferences: [CollectionPreferences]
+
+    /// The columns to show, in table order. Every column until the user hides some.
+    private var columns: [TrackColumn] {
+        preferences.first?.visibleColumns ?? TrackColumn.allCases
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Text("Collection (\(tracks.count) Tracks)")
@@ -28,7 +36,7 @@ struct LibraryCollectionView: View {
                 LazyVStack(spacing: 1, pinnedViews: .sectionHeaders) {
                     Section {
                         ForEach(tracks) { track in
-                            TrackRow(track: track, isSelected: selection == track.id)
+                            TrackRow(track: track, columns: columns, isSelected: selection == track.id)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     selection = track.id
@@ -36,7 +44,7 @@ struct LibraryCollectionView: View {
                                 }
                         }
                     } header: {
-                        TrackHeaderRow()
+                        TrackHeaderRow(columns: columns)
                     }
                 }
                 .background(BrowserTheme.separator)
@@ -48,6 +56,38 @@ struct LibraryCollectionView: View {
         .navigationDestination(item: $editingTrack) { track in
             SongDetailView(track: track)
         }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu("Edit") {
+                    Section("Columns") {
+                        ForEach(TrackColumn.allCases, id: \.self) { column in
+                            Toggle(column.label, isOn: visibilityBinding(for: column))
+                                // The last visible column can't be turned off.
+                                .disabled(columns == [column])
+                        }
+                    }
+                }
+                // Stay open so several columns can be toggled in one go.
+                .menuActionDismissBehavior(.disabled)
+            }
+        }
+    }
+
+    /// Reads and writes whether `column` is shown, saving the change in SwiftData.
+    private func visibilityBinding(for column: TrackColumn) -> Binding<Bool> {
+        Binding {
+            preferences.first?.isVisible(column) ?? true
+        } set: { isVisible in
+            savedPreferences().setVisible(column, isVisible)
+        }
+    }
+
+    /// The saved preferences, created on first use.
+    private func savedPreferences() -> CollectionPreferences {
+        if let existing = preferences.first { return existing }
+        let created = CollectionPreferences()
+        modelContext.insert(created)
+        return created
     }
 }
 
@@ -61,11 +101,15 @@ enum BrowserTheme {
     static let selection = Color(red: 0.24, green: 0.42, blue: 0.88)
     static let text = Color(white: 0.85)
     static let secondaryText = Color(white: 0.6)
-    static let rowHeight: CGFloat = 18
+    /// Track rows are tall enough to tap reliably on a phone (2× the original 18 pt).
+    static let rowHeight: CGFloat = 36
+    /// The column header isn't tapped, so it stays compact.
+    static let headerHeight: CGFloat = 18
 }
 
 /// The columns in the track table, in display order.
-enum TrackColumn: CaseIterable {
+/// Raw values are saved in `CollectionPreferences`, so don't rename existing cases.
+enum TrackColumn: String, CaseIterable {
     case title, artist, album, genre, bpm, time, key
     
     var label: String {
@@ -131,15 +175,17 @@ private extension View {
 }
 
 struct TrackHeaderRow: View {
+    var columns: [TrackColumn] = TrackColumn.allCases
+
     var body: some View {
         HStack(spacing: 1) {
-            ForEach(TrackColumn.allCases, id: \.self) { column in
+            ForEach(columns, id: \.self) { column in
                 Text(column.label)
                     .trackCell(column)
                     .background(BrowserTheme.headerBackground)
             }
         }
-        .frame(height: BrowserTheme.rowHeight)
+        .frame(height: BrowserTheme.headerHeight)
         .background(BrowserTheme.separator)
         .font(.system(size: 11))
         .foregroundStyle(BrowserTheme.secondaryText)
@@ -148,11 +194,12 @@ struct TrackHeaderRow: View {
 
 struct TrackRow: View {
     let track: BrowserTrack
+    var columns: [TrackColumn] = TrackColumn.allCases
     let isSelected: Bool
-    
+
     var body: some View {
         HStack(spacing: 1) {
-            ForEach(TrackColumn.allCases, id: \.self) { column in
+            ForEach(columns, id: \.self) { column in
                 Text(column.value(for: track))
                     .trackCell(column)
                     .background(isSelected ? BrowserTheme.selection : BrowserTheme.rowBackground)
@@ -167,6 +214,9 @@ struct TrackRow: View {
 }
 
 #Preview {
-    LibraryCollectionView()
-        .modelContainer(BrowserTrack.previewContainer())
+    // In a NavigationStack, as in the app, so the Edit button shows.
+    NavigationStack {
+        LibraryCollectionView()
+    }
+    .modelContainer(BrowserTrack.previewContainer())
 }

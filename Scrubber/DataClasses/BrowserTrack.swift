@@ -52,7 +52,7 @@ extension BrowserTrack {
     static func previewContainer() -> ModelContainer {
         // Previews can't recover from a failed container, so crashing here is acceptable.
         let container = try! ModelContainer(
-            for: BrowserTrack.self,
+            for: BrowserTrack.self, CollectionPreferences.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
         for track in makeSamples() {
