@@ -9,6 +9,10 @@ import UniformTypeIdentifiers
 
 /// Shows the dominant frequency of a track over time as a bar graph.
 struct WaveformView: View {
+    /// Details of the track currently shown, for the parent view (e.g. to add it to the library).
+    /// `nil` while loading or when nothing could be loaded.
+    @Binding var loadedTrack: TrackMetadata?
+    
     /// For now the track is loaded by name from the app's Documents folder, which appears
     /// in the Files app under On My iPhone › Scrubber.
     static let fileName = "Subtronics-BirdPhone.wav"
@@ -300,11 +304,16 @@ struct WaveformView: View {
         if let saved = SpectrumAnalysis.bundledDefault() {
             trackName = Self.defaultTrackName
             show(saved)
+            loadedTrack = .fromFileName(Self.defaultTrackName, duration: saved.duration)
             // Playback needs the actual audio, which may not be on this device. Try the track path,
             // then the Documents folder; if neither exists the waveform still shows, just without playback.
             let candidates = [url, URL.documentsDirectory.appending(path: Self.fileName)]
             for candidate in candidates where FileManager.default.fileExists(atPath: candidate.path(percentEncoded: false)) {
-                if (try? player.load(candidate)) != nil { break }
+                if (try? player.load(candidate)) != nil {
+                    // With the real file available, prefer its tags over the file name.
+                    loadedTrack = await TrackMetadata.load(from: candidate, duration: saved.duration)
+                    break
+                }
             }
             return
         }
@@ -315,6 +324,7 @@ struct WaveformView: View {
     /// Analyses `url` and resets the zoom. Used for both the default track and picked files.
     private func analyze(_ url: URL) async {
         analysis = nil
+        loadedTrack = nil
         errorMessage = nil
         visibleStart = 0
         visibleLength = nil
@@ -331,7 +341,9 @@ struct WaveformView: View {
         }
         
         do {
-            show(try await SpectrumAnalyzer.analyze(url: url))
+            let result = try await SpectrumAnalyzer.analyze(url: url)
+            show(result)
+            loadedTrack = await TrackMetadata.load(from: url, duration: result.duration)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -549,7 +561,7 @@ extension WaveformView {
 }
 
 #Preview {
-    WaveformView()
+    WaveformView(loadedTrack: .constant(nil))
 }
 
 #Playground {

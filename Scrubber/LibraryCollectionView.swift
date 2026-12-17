@@ -95,7 +95,8 @@ enum TrackColumn: CaseIterable {
         case .artist: track.artist
         case .album:  track.album
         case .genre:  track.genre
-        case .bpm:    String(format: "%.2f", track.bpm)
+        // Tracks added from the waveform view have no BPM yet (0), so leave the cell blank.
+        case .bpm:    track.bpm > 0 ? String(format: "%.2f", track.bpm) : ""
         case .time:
             String(format: "%02d:%02d", Int(track.duration) / 60, Int(track.duration) % 60)
         case .key:    track.key
