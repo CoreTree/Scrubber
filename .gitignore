@@ -62,3 +62,6 @@ fastlane/screenshots/**/*.png
 fastlane/test_output
 
 .DS_Store
+
+# rekordbox account credential bundled for exports (see Export_swift/GCredWriter.swift)
+Scrubber/Export_swift/Private/
