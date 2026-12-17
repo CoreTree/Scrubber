@@ -15,10 +15,17 @@ struct ExportPlaylistsView: View {
 
     @State private var selection: Set<PersistentIdentifier>
     @State private var destination: URL? = Self.defaultDestination
+    /// The name the players show for the USB. Blank uses `suggestedDeviceName`.
+    @AppStorage("exportDeviceName") private var deviceName = ""
+    /// The destination drive's label (or folder name), shown as the name field's placeholder.
+    @State private var suggestedDeviceName = ""
     /// Songs in the selected playlists whose audio file can't be found right now.
     @State private var unavailable: [(track: BrowserTrack, status: SourceFileStatus)] = []
-    /// What the file picker is choosing, or `nil` when it's closed.
-    @State private var picking: PickerPurpose?
+    /// Whether the file picker is showing.
+    @State private var isPicking = false
+    /// What the file picker is choosing. Kept apart from `isPicking` because the picker clears
+    /// its presentation binding before calling the completion handler.
+    @State private var pickerPurpose: PickerPurpose = .destination
     @State private var progress: ExportProgress?
     @State private var result: ExportResult?
     @State private var errorMessage: String?
@@ -64,7 +71,20 @@ struct ExportPlaylistsView: View {
                         .foregroundStyle(destination == nil ? .secondary : .primary)
                         .lineLimit(2)
                         .truncationMode(.middle)
-                    Button("Choose Folder…", systemImage: "folder") { picking = .destination }
+                        .accessibilityIdentifier("export.destination")
+                    Button("Choose Folder…", systemImage: "folder") { pick(.destination) }
+                        .accessibilityIdentifier("export.chooseFolder")
+                }
+
+                Section {
+                    TextField("USB Name", text: $deviceName,
+                              prompt: Text(suggestedDeviceName.isEmpty ? "USB Name" : suggestedDeviceName))
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("export.deviceName")
+                } header: {
+                    Text("USB Name")
+                } footer: {
+                    Text("Shown on the players. Leave blank to use the drive's name.")
                 }
 
                 if !unavailable.isEmpty {
@@ -113,13 +133,15 @@ struct ExportPlaylistsView: View {
             }
             // One picker for both the destination folder and locating songs; two `fileImporter`s
             // on the same view would conflict.
-            .fileImporter(isPresented: Binding(get: { picking != nil }, set: { if !$0 { picking = nil } }),
-                          allowedContentTypes: pickerTypes) { picked in
+            .fileImporter(isPresented: $isPicking, allowedContentTypes: pickerTypes) { picked in
                 handlePick(picked)
             }
             .interactiveDismissDisabled(isExporting)
             // Re-check the songs' files whenever the selection changes.
             .task(id: selection) { checkSources() }
+            .task(id: destination) {
+                suggestedDeviceName = destination.map(RekordboxExporter.suggestedDeviceName(for:)) ?? ""
+            }
         }
     }
 
@@ -179,8 +201,9 @@ struct ExportPlaylistsView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Locate…") { picking = .source(item.track) }
+                    Button("Locate…") { pick(.source(item.track)) }
                         .buttonStyle(.bordered)
+                        .accessibilityIdentifier("export.locate.\(item.track.title)")
                 }
             }
         } header: {
@@ -209,10 +232,15 @@ struct ExportPlaylistsView: View {
     // MARK: - Source files
 
     private var pickerTypes: [UTType] {
-        switch picking {
+        switch pickerPurpose {
+        case .destination: [.folder]
         case .source: [.audio]
-        default: [.folder]
         }
+    }
+
+    private func pick(_ purpose: PickerPurpose) {
+        pickerPurpose = purpose
+        isPicking = true
     }
 
     private func checkSources() {
@@ -223,14 +251,12 @@ struct ExportPlaylistsView: View {
     }
 
     private func handlePick(_ picked: Result<URL, Error>) {
-        let purpose = picking
-        picking = nil
         switch picked {
         case .failure(let error):
             errorMessage = error.localizedDescription
         case .success(let url):
-            switch purpose {
-            case .destination, nil:
+            switch pickerPurpose {
+            case .destination:
                 destination = url
             case .source(let track):
                 // Bookmark while access is held, so it keeps permission to read the file later.
@@ -266,7 +292,8 @@ struct ExportPlaylistsView: View {
         progress = ExportProgress(fraction: 0, message: "Starting")
         exportTask = Task {
             do {
-                let finished = try await RekordboxExporter.export(playlists: chosen, tracks: tracks, to: destination) { update in
+                let finished = try await RekordboxExporter.export(playlists: chosen, tracks: tracks, to: destination,
+                                                                  deviceName: deviceName) { update in
                     progress = update
                 }
                 // Keep links to files that moved working next time.

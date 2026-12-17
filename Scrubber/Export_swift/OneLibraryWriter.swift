@@ -219,7 +219,7 @@ nonisolated enum OneLibraryWriter {
         return (0..<count).map { _ in UInt8.random(in: 0...255, using: &generator) }
     }
 
-    private static func pbkdf2(password: [UInt8], salt: [UInt8], rounds: UInt32) throws -> [UInt8] {
+    static func pbkdf2(password: [UInt8], salt: [UInt8], rounds: UInt32) throws -> [UInt8] {
         var derived = [UInt8](repeating: 0, count: 32)
         let status = password.withUnsafeBufferPointer { passwordBytes in
             passwordBytes.withMemoryRebound(to: CChar.self) { passwordChars in
@@ -232,11 +232,11 @@ nonisolated enum OneLibraryWriter {
         return derived
     }
 
-    private static func aesCBC(_ input: [UInt8], key: [UInt8], iv: [UInt8]) throws -> [UInt8] {
+    static func aesCBC(_ input: [UInt8], key: [UInt8], iv: [UInt8], decrypt: Bool = false) throws -> [UInt8] {
         var output = [UInt8](repeating: 0, count: input.count)
         var moved = 0
         // No options: CBC mode without padding (pages are whole AES blocks).
-        let status = CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(0),
+        let status = CCCrypt(CCOperation(decrypt ? kCCDecrypt : kCCEncrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(0),
                              key, key.count, iv, input, input.count, &output, output.count, &moved)
         guard status == kCCSuccess, moved == input.count else {
             throw OneLibraryWriterError.crypto("AES failed (\(status))")
@@ -244,7 +244,7 @@ nonisolated enum OneLibraryWriter {
         return output
     }
 
-    private static func hmacSHA512(_ data: [UInt8], key: [UInt8]) -> [UInt8] {
+    static func hmacSHA512(_ data: [UInt8], key: [UInt8]) -> [UInt8] {
         var mac = [UInt8](repeating: 0, count: Int(CC_SHA512_DIGEST_LENGTH))
         CCHmac(CCHmacAlgorithm(kCCHmacAlgSHA512), key, key.count, data, data.count, &mac)
         return mac

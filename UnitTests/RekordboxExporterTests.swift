@@ -95,6 +95,36 @@ struct RekordboxExporterTests {
         #expect(try TestSupport.query(db, "SELECT bpmx100 FROM content") == [["12000"]])
     }
 
+    /// A typed name is used (trimmed); a blank one falls back to the folder's name, since a
+    /// temporary folder isn't the top of a drive.
+    @Test(arguments: [("  Lynx USB  ", "Lynx USB"), ("", nil), ("   ", nil)])
+    func deviceName(typed: String, expected: String?) async throws {
+        let source = try Source()
+        let root = try TestSupport.temporaryFolder()
+        defer { TestSupport.remove(source.folder); TestSupport.remove(root) }
+        _ = try await RekordboxExporter.export(playlists: [ExportPlaylist(name: "P", trackIDs: [source.track.id])],
+                                               tracks: [source.track], to: root, deviceName: typed) { _ in }
+        let expectedName = expected ?? root.lastPathComponent
+        let encrypted = try Data(contentsOf: root.appending(path: "PIONEER/rekordbox/exportLibrary.db"))
+        let db = try TestSupport.decryptSQLCipher(encrypted, passphrase: OneLibraryWriter.databaseKey())
+        #expect(try TestSupport.query(db, "SELECT deviceName FROM property") == [[expectedName]])
+        // export.pdb stores it as a DeviceSQL string: ASCII names are a length byte then the text.
+        let pdb = try Data(contentsOf: root.appending(path: "PIONEER/rekordbox/export.pdb"))
+        #expect(pdb.range(of: Data(expectedName.utf8)) != nil)
+    }
+
+    @Test func suggestedDeviceNameForAFolderIsItsName() throws {
+        let root = try TestSupport.temporaryFolder()
+        defer { TestSupport.remove(root) }
+        #expect(RekordboxExporter.suggestedDeviceName(for: root) == root.lastPathComponent)
+    }
+
+    @Test func suggestedDeviceNameForADriveIsItsLabel() throws {
+        let volume = URL(filePath: "/", directoryHint: .isDirectory)
+        let label = try #require(try volume.resourceValues(forKeys: [.volumeNameKey]).volumeName)
+        #expect(RekordboxExporter.suggestedDeviceName(for: volume) == label)
+    }
+
     @Test func failsWhenNothingCanBeExported() async throws {
         let root = try TestSupport.temporaryFolder()
         defer { TestSupport.remove(root) }

@@ -19,6 +19,7 @@ struct PlaylistsView: View {
     /// The playlist that's open. Setting it pushes `PlaylistDetailView`.
     @State private var openPlaylist: Playlist?
     @State private var isExporting = false
+    @State private var isImporting = false
 
     var body: some View {
         List {
@@ -69,7 +70,7 @@ struct PlaylistsView: View {
             if playlists.isEmpty {
                 ContentUnavailableView("No Playlists",
                                        systemImage: "music.note.list",
-                                       description: Text("Tap + to create one."))
+                                       description: Text("Tap + to create one, or import them from a rekordbox USB."))
             }
         }
         .navigationTitle("Playlists")
@@ -84,9 +85,15 @@ struct PlaylistsView: View {
                 Button("Export to USB", systemImage: "square.and.arrow.up") { isExporting = true }
                     .disabled(playlists.isEmpty)
             }
+            ToolbarItem(placement: .secondaryAction) {
+                Button("Import from USB", systemImage: "square.and.arrow.down") { isImporting = true }
+            }
         }
         .sheet(isPresented: $isExporting) {
             ExportPlaylistsView()
+        }
+        .sheet(isPresented: $isImporting) {
+            ImportFromUSBView()
         }
         .alert(renamingPlaylist == nil ? "New Playlist" : "Rename Playlist", isPresented: $isNaming) {
             TextField("Name", text: $nameDraft)

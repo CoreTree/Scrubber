@@ -2,14 +2,24 @@ import SwiftData
 import SwiftUI
 
 @main struct MyApp: App {
+    /// Set only when the UI tests ask for a prepared store.
+    private let testContainer = UITestSupport.container()
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
-            #if os(macos)
-                .frame(minWidth: 800, minHeight: 600)
-            #endif
+            if let testContainer {
+                content.modelContainer(testContainer)
+            } else {
+                content.modelContainer(for: [BrowserTrack.self, CollectionPreferences.self, Playlist.self, PlaylistEntry.self])
+            }
         }
-        .modelContainer(for: [BrowserTrack.self, CollectionPreferences.self, Playlist.self, PlaylistEntry.self])
+    }
+
+    private var content: some View {
+        ContentView()
+        #if os(macos)
+            .frame(minWidth: 800, minHeight: 600)
+        #endif
     }
 }
 

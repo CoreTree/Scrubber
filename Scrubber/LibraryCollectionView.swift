@@ -14,6 +14,7 @@ struct LibraryCollectionView: View {
     @State private var selection: BrowserTrack.ID?
     /// The track whose details are open. Setting it pushes `SongDetailView`.
     @State private var editingTrack: BrowserTrack?
+    @State private var isImporting = false
     @Environment(\.modelContext) private var modelContext
     /// The saved table setup. Empty until a preference is first changed.
     @Query private var preferences: [CollectionPreferences]
@@ -70,6 +71,12 @@ struct LibraryCollectionView: View {
                 // Stay open so several columns can be toggled in one go.
                 .menuActionDismissBehavior(.disabled)
             }
+            ToolbarItem(placement: .secondaryAction) {
+                Button("Import from USB", systemImage: "square.and.arrow.down") { isImporting = true }
+            }
+        }
+        .sheet(isPresented: $isImporting) {
+            ImportFromUSBView()
         }
     }
 

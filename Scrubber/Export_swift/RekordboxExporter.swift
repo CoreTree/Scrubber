@@ -87,11 +87,35 @@ nonisolated enum RekordboxExporter {
     /// Longest song file name, including the period and extension.
     static let maxFileNameLength = 48
 
+    /// The name players show for a USB exported to `root`: the drive's volume label when `root`
+    /// is the top of a drive, otherwise the folder's name.
+    static func suggestedDeviceName(for root: URL) -> String {
+        let isScoped = root.startAccessingSecurityScopedResource()
+        defer { if isScoped { root.stopAccessingSecurityScopedResource() } }
+        // On iOS a USB drive's folder is named after its volume UUID, so prefer the label.
+        if let values = try? root.resourceValues(forKeys: [.volumeNameKey, .volumeURLKey]),
+           let volumeName = values.volumeName, !volumeName.isEmpty,
+           let volumeURL = values.volume,
+           folderPath(volumeURL) == folderPath(root) {
+            return volumeName
+        }
+        return root.lastPathComponent
+    }
+
+    /// `url`'s path without symlinks or a trailing slash, for comparing folders.
+    private static func folderPath(_ url: URL) -> String {
+        var path = url.resolvingSymlinksInPath().path(percentEncoded: false)
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        return path
+    }
+
     /// Exports `playlists` (and only their tracks) to `root`.
+    /// - Parameter deviceName: The name players show for the USB. Blank uses `suggestedDeviceName(for:)`.
     @concurrent
     static func export(playlists: [ExportPlaylist],
                        tracks: [ExportTrack],
                        to root: URL,
+                       deviceName: String = "",
                        progress: @escaping @MainActor @Sendable (ExportProgress) -> Void) async throws -> ExportResult {
         let isScoped = root.startAccessingSecurityScopedResource()
         defer { if isScoped { root.stopAccessingSecurityScopedResource() } }
@@ -115,7 +139,8 @@ nonisolated enum RekordboxExporter {
         }
 
         var library = RekordboxLibrary.new()
-        library.properties.deviceName = root.lastPathComponent
+        let trimmedName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        library.properties.deviceName = trimmedName.isEmpty ? suggestedDeviceName(for: root) : trimmedName
         var rekordboxIDs: [UUID: Int] = [:]
         var usedPaths = Set<String>()
         var skipped: [String] = []
@@ -314,5 +339,28 @@ nonisolated extension MusicalKey {
     var rekordboxName: String {
         let names = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
         return names[tonic] + (isMinor ? "m" : "")
+    }
+
+    /// Parses a key as rekordbox (or another DJ app) may have written it: "Dm", "F#", "Ebm",
+    /// "A♭ minor", "C maj", or a Camelot code like "7A". `nil` for anything else.
+    init?(rekordboxName: String) {
+        let text = rekordboxName.trimmingCharacters(in: .whitespaces)
+        if let camelot = MusicalKey(camelot: text) {
+            self = camelot
+            return
+        }
+        let letters: [Character: Int] = ["C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11]
+        guard let first = text.first.map({ Character($0.uppercased()) }), var tonic = letters[first] else { return nil }
+        var rest = Substring(text.dropFirst())
+        if let accidental = rest.first, "#♯b♭".contains(accidental) {
+            tonic += "#♯".contains(accidental) ? 1 : -1
+            rest = rest.dropFirst()
+        }
+        let quality = rest.trimmingCharacters(in: .whitespaces).lowercased()
+        switch quality {
+        case "", "maj", "major": self.init(tonic: tonic, isMinor: false)
+        case "m", "min", "minor": self.init(tonic: tonic, isMinor: true)
+        default: return nil
+        }
     }
 }
