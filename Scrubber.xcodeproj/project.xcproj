@@ -25,6 +25,7 @@
           "exclusions": [
             "Export_py/.gitignore",
             "Export_py/requirements.txt",
+            "Info.plist",
           ],
         },
       ],
@@ -60,6 +61,8 @@
         "ENABLE_PREVIEWS": "YES",
         "ENABLE_USER_SELECTED_FILES": "readonly",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "Scrubber/Info.plist",
+        "INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace": "YES",
         "INFOPLIST_KEY_NSMicrophoneUsageDescription": "Fetch waveform information from Live Input",
         "INFOPLIST_KEY_NSRemovableVolumesUsageDescription": "",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]": "YES",
