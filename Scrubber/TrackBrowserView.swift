@@ -1,21 +1,39 @@
-//// 
+//
 // Created for Scrubber on 12/11/26
 // 
 
+import Playgrounds
+import SwiftData
 import SwiftUI
 
-struct TrackBrowser:View {
+struct TrackBrowser: View {
     private let currentView: BrowserViewState? = nil
     private let allStates = BrowserViewState.all()
     
     var body: some View {
         NavigationStack {
-            List(allStates.keys.map { String($0) }, id: \.self) { stateKey in
-                NavigationLink(stateKey, value: stateKey)
+            List(allStates.keys.sorted(), id: \.self) { stateKey in
+                NavigationLink(stateKey[2..<stateKey.count], destination: {
+                    destination(for: stateKey)
+                })
             }
-            .navigationDestination(for: BrowserViewState.self) { stateKey in
-                Text(stateKey)
-            }
+        }
+    }
+    
+    /// The view pushed onto the stack for each browser entry.
+    @ViewBuilder
+    private func destination(for stateKey: String) -> some View {
+        switch allStates[stateKey] {
+        case .Collection:
+            LibraryCollectionView()
+        case .LocalComputer:
+            FolderView(directory: "/")
+        case .HomeDirectory:
+            FolderView(directory: URL.homeDirectory.pathComponents[1..<3].joined(separator: "/"))
+        case .ExternalDrives:
+            FolderView(directory: "/Volumes/")
+        default:
+            Text(stateKey[2..<stateKey.count])
         }
     }
     
@@ -36,4 +54,9 @@ struct TrackBrowser:View {
 
 #Preview {
     TrackBrowser()
+        .modelContainer(BrowserTrack.previewContainer())
+}
+
+#Playground {
+    print("/\(URL.homeDirectory.pathComponents[1..<3].joined(separator: "/")[0..<12])/")
 }
