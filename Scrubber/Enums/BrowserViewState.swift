@@ -5,34 +5,33 @@
 import Foundation
 
 enum BrowserViewState: String, Hashable {
-    case Collection
-    case Playlists
-    case RelatedTrackList
-    case TrackSuggestions
-    case iTunes
-    case AppleMusic
-    case Spotify
-    case Beatport
-    case Tidal
-    case LocalComputer
-    case ExternalDrives
+    case Collection = "01Collection"
+    case Playlists = "02Playlists"
+    case RelatedTrackList = "03Related Track List"
+    case TrackSuggestions = "04Track Suggestions"
+    case iTunes = "05iTunes"
+    case AppleMusic = "06Apple Music"
+    case Spotify = "07Spotify"
+    case Beatport = "08Beatport"
+    case Tidal = "09Tidal"
+    case LocalComputer = "10Local Computer"
+    case HomeDirectory = "11Home Directory"
+    case ExternalDrives = "12External Drives"
     
     static func all() -> [String:BrowserViewState] {
         let result:[String:BrowserViewState] = [
-            "Collection": .Collection,
-            "Playlists": .Playlists,
-            "Track Suggestions": .TrackSuggestions,
-            "iTunes": .iTunes,
-            "Apple Music": .AppleMusic,
-            "Spotify": .Spotify,
-            "Beatport": .Beatport,
-            "Tidal": .Tidal,
-            "Local Computer": .LocalComputer,
-            "External Drives": .ExternalDrives
+            BrowserViewState.Collection.rawValue:       .Collection,
+            BrowserViewState.Playlists.rawValue:        .Playlists,
+            BrowserViewState.TrackSuggestions.rawValue: .TrackSuggestions,
+            BrowserViewState.iTunes.rawValue:           .iTunes,
+            BrowserViewState.AppleMusic.rawValue:       .AppleMusic,
+            BrowserViewState.Spotify.rawValue:          .Spotify,
+            BrowserViewState.Beatport.rawValue:         .Beatport,
+            BrowserViewState.Tidal.rawValue:            .Tidal,
+            BrowserViewState.LocalComputer.rawValue:    .LocalComputer,
+            BrowserViewState.HomeDirectory.rawValue:    .HomeDirectory,
+            BrowserViewState.ExternalDrives.rawValue:   .ExternalDrives
         ]
-//        for volumeName in TrackBrowser.fetchRemovableVolumeNames() {
-//            result[volumeName] = .USB(volumeName: volumeName)
-//        }
         return result
     }
 }

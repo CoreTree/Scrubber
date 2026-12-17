@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 @main struct MyApp: App {
@@ -6,6 +7,7 @@ import SwiftUI
             ContentView()
                 .frame(minWidth: 800, minHeight: 600)
         }
+        .modelContainer(for: BrowserTrack.self)
     }
 }
 
@@ -27,3 +29,10 @@ extension UIScreen {
     }
 }
 
+extension String {
+    subscript(intRange:Range<Int>) -> String {
+        let start = index(startIndex, offsetBy: intRange.lowerBound)
+        let end = index(startIndex, offsetBy: min(count, intRange.upperBound))
+        return String(self[start..<end])
+    }
+}
