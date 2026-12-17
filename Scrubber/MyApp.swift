@@ -5,7 +5,9 @@ import SwiftUI
     var body: some Scene {
         WindowGroup {
             ContentView()
+            #if os(macos)
                 .frame(minWidth: 800, minHeight: 600)
+            #endif
         }
         .modelContainer(for: BrowserTrack.self)
     }

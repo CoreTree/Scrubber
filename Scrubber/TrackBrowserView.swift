@@ -26,12 +26,14 @@ struct TrackBrowser: View {
         switch allStates[stateKey] {
         case .Collection:
             LibraryCollectionView()
+        #if os(macos)
         case .LocalComputer:
             FolderView(directory: "/")
         case .HomeDirectory:
             FolderView(directory: URL.homeDirectory.pathComponents[1..<3].joined(separator: "/"))
         case .ExternalDrives:
             FolderView(directory: "/Volumes/")
+    #endif
         default:
             Text(stateKey[2..<stateKey.count])
         }

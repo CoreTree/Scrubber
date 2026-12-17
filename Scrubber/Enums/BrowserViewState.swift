@@ -14,12 +14,14 @@ enum BrowserViewState: String, Hashable {
     case Spotify = "07Spotify"
     case Beatport = "08Beatport"
     case Tidal = "09Tidal"
+    #if os(macos)
     case LocalComputer = "10Local Computer"
     case HomeDirectory = "11Home Directory"
     case ExternalDrives = "12External Drives"
+    #endif
     
     static func all() -> [String:BrowserViewState] {
-        let result:[String:BrowserViewState] = [
+        var result:[String:BrowserViewState] = [
             BrowserViewState.Collection.rawValue:       .Collection,
             BrowserViewState.Playlists.rawValue:        .Playlists,
             BrowserViewState.TrackSuggestions.rawValue: .TrackSuggestions,
@@ -28,10 +30,12 @@ enum BrowserViewState: String, Hashable {
             BrowserViewState.Spotify.rawValue:          .Spotify,
             BrowserViewState.Beatport.rawValue:         .Beatport,
             BrowserViewState.Tidal.rawValue:            .Tidal,
-            BrowserViewState.LocalComputer.rawValue:    .LocalComputer,
-            BrowserViewState.HomeDirectory.rawValue:    .HomeDirectory,
-            BrowserViewState.ExternalDrives.rawValue:   .ExternalDrives
         ]
+        #if os(macos)
+        result[BrowserViewState.LocalComputer.rawValue] = .LocalComputer
+        result[BrowserViewState.HomeDirectory.rawValue] = .HomeDirectory
+        result[BrowserViewState.ExternalDrives.rawValue] = .ExternalDrives
+        #endif
         return result
     }
 }
