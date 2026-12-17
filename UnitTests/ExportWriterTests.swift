@@ -134,7 +134,7 @@ struct SettingsFileTests {
     @Test func djProfileMatchesRealExport() {
         // The real file: ids and timestamp, 16 zero bytes, a second id, then the NUL-padded name.
         var expected = TestSupport.bytes(hex: "006b12670000019fdd7df6c1" + String(repeating: "00", count: 16) + "44906360")
-        expected += Data("Austin Bennett".utf8)
+        expected += Data("Lynx".utf8)
         expected += Data(count: 160 - expected.count)
         #expect(DJProfile().data() == expected)
     }

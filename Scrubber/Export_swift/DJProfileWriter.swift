@@ -10,7 +10,7 @@
 //     0x1C  4    unknown, probably a second id
 //     0x20  128  DJ name, UTF-8, NUL-padded
 //
-// The defaults reproduce the profile from a real rekordbox export byte for byte.
+// The defaults reproduce the profile from a real rekordbox export, apart from the DJ name.
 
 import Foundation
 
@@ -19,7 +19,7 @@ nonisolated struct DJProfile: Sendable {
     private static let nameLength = 128
 
     /// Shown on the players.
-    var name = "Austin Bennett"
+    var name = "Lynx"
     /// Milliseconds since 1970, as rekordbox writes it.
     var timestampMs: UInt64 = 1_786_127_447_745
     var profileID: [UInt8] = [0x00, 0x6B, 0x12, 0x67]
