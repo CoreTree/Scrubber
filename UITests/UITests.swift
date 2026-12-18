@@ -12,31 +12,33 @@ import XCUIAutomation
 ///
 /// Serialized, and kept in one suite: every test drives the same app on the same device, and
 /// Swift Testing would otherwise run them in parallel, relaunching the app under each other.
-/// A class so each test can quit the app when it's done; otherwise the next test's launch can
-/// attach while the old copy is still shutting down and find no elements at all.
+///
+/// Each test launches the app itself and quits it with `defer` before returning. Quitting from
+/// `deinit` doesn't work: the instance can be released after the next test has launched, and
+/// its `terminate()` then kills that test's app.
 @MainActor
 @Suite("App UI", .serialized)
-final class ExportSheetUITests {
+struct ExportSheetUITests {
     /// Must match `UITestSupport` in the app.
     static let playlistName = "UI Test Playlist"
     static let songTitles = ["Bird Phone", "Night Shift"]
 
     let app = XCUIApplication()
 
-    init() throws {
+    /// Launches the app with the test collection and waits until it's ready.
+    private func launch() throws {
         app.launchArguments = ["-UITestUnlinkedSongs"]
         app.launch()
         try #require(app.wait(for: .runningForeground, timeout: 10), "app didn't come to the foreground")
     }
 
-    isolated deinit {
-        app.terminate()
-    }
-
     /// Goes Playlists → the test playlist.
     private func openPlaylist() throws {
+        if app.state != .runningForeground {
+            try launch()
+        }
         let playlists = app.buttons["Playlists"].firstMatch
-        try #require(playlists.waitForExistence(timeout: 5), "\(app.debugDescription)")
+        try #require(playlists.waitForExistence(timeout: 5))
         playlists.tap()
 
         let playlist = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", Self.playlistName)).firstMatch
@@ -61,9 +63,18 @@ final class ExportSheetUITests {
         app.buttons["export.locate.\(title)"]
     }
 
+    /// Taps `element` once it can be tapped. The export sheet redraws just after opening (it
+    /// re-checks the songs' files and the drive name), and a tap on a row that's being replaced
+    /// is lost.
+    private func tapWhenReady(_ element: XCUIElement) throws {
+        try #require(element.waitForExistence(timeout: 5), "\(element) doesn't exist")
+        try #require(element.wait(for: \.isHittable, toEqual: true, timeout: 5), "\(element) isn't tappable")
+        element.tap()
+    }
+
     /// Waits for the system file picker and closes it without choosing anything.
     private func cancelFilePicker() throws {
-        let cancel = app.buttons["Cancel"].firstMatch
+        let cancel = app.buttons["Done"].firstMatch
         try #require(cancel.waitForExistence(timeout: 5), "file picker didn't open")
         cancel.tap()
         try #require(app.navigationBars["Export to USB"].waitForExistence(timeout: 5))
@@ -83,9 +94,7 @@ final class ExportSheetUITests {
         try #require(destination.waitForExistence(timeout: 5))
         let before = destination.label
 
-        let locate = locateButton("Bird Phone")
-        try #require(locate.waitForExistence(timeout: 5))
-        locate.tap()
+        try tapWhenReady(locateButton("Bird Phone"))
         try cancelFilePicker()
 
         #expect(destination.label == before)
@@ -99,15 +108,15 @@ final class ExportSheetUITests {
         try #require(destination.waitForExistence(timeout: 5))
         let before = destination.label
 
-        app.buttons["export.chooseFolder"].tap()
+        try tapWhenReady(app.buttons["export.chooseFolder"])
         try cancelFilePicker()
         #expect(destination.label == before)
 
-        locateButton("Night Shift").tap()
+        try tapWhenReady(locateButton("Night Shift"))
         try cancelFilePicker()
         #expect(destination.label == before)
 
-        app.buttons["export.chooseFolder"].tap()
+        try tapWhenReady(app.buttons["export.chooseFolder"])
         try cancelFilePicker()
         #expect(destination.label == before)
         for title in Self.songTitles {
@@ -133,11 +142,15 @@ final class ExportSheetUITests {
 
         loadButton.tap()
         let alert = app.alerts["No Audio File"]
-        #expect(alert.waitForExistence(timeout: 5))
+        try #require(alert.waitForExistence(timeout: 5))
         alert.buttons["OK"].tap()
+        try #require(alert.waitForNonExistence(timeout: 5))
+        // Nothing was loaded, so the selection is still there.
+        #expect(loadButton.exists)
 
-        // Tapping the selected song again deselects it. The bar repeats the title, so tap the row's.
-        app.staticTexts.matching(identifier: "Bird Phone").firstMatch.tap()
+        // Tapping the selected song's row again deselects it. (The bar repeats the title, so
+        // tap the table cell rather than the text.)
+        app.cells.containing(.staticText, identifier: "Bird Phone").firstMatch.tap()
         #expect(loadButton.waitForNonExistence(timeout: 5))
     }
 

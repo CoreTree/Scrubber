@@ -4,6 +4,7 @@
 
 import AVFoundation
 import Observation
+import OSLog
 
 /// Plays one audio file and publishes its position so views can show a playhead and scrub.
 @Observable
@@ -31,7 +32,15 @@ final class TrackPlayer {
         #if os(iOS)
         // Play through the speaker even when the ring/silent switch is set to silent.
         try AVAudioSession.sharedInstance().setCategory(.playback)
-        try AVAudioSession.sharedInstance().setActive(true)
+        let _ = Task {
+            do {
+                try await AVAudioSession.sharedInstance().activate()
+            } catch {
+                unload()
+                os_log("[ERR] [Scrubber App-level error] \(error.localizedDescription)")
+                throw error
+            }
+        }
         #endif
         
         do {
@@ -64,7 +73,12 @@ final class TrackPlayer {
     }
     
     func play() {
-        guard let player, player.play() else { return }
+        if player == nil {
+            return
+        }
+        if !player!.play() {
+            return
+        }
         isPlaying = true
         startProgressUpdates()
     }
