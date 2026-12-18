@@ -61,3 +61,6 @@ struct FolderView: View {
     }
 }
 
+#Preview {
+    FolderView(directory: FileManager().mountedVolumeURLs(includingResourceValuesForKeys: [.isReadableKey, .isWritableKey])![0].relativeString)
+}

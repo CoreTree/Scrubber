@@ -17,8 +17,8 @@ enum BrowserViewState: String, Hashable {
     #if os(macos)
     case LocalComputer = "10Local Computer"
     case HomeDirectory = "11Home Directory"
-    case ExternalDrives = "12External Drives"
     #endif
+    case ExternalDrives = "12External Drives"
     
     static func all() -> [String:BrowserViewState] {
         var result:[String:BrowserViewState] = [
@@ -34,8 +34,8 @@ enum BrowserViewState: String, Hashable {
         #if os(macos)
         result[BrowserViewState.LocalComputer.rawValue] = .LocalComputer
         result[BrowserViewState.HomeDirectory.rawValue] = .HomeDirectory
-        result[BrowserViewState.ExternalDrives.rawValue] = .ExternalDrives
         #endif
+        result[BrowserViewState.ExternalDrives.rawValue] = .ExternalDrives
         return result
     }
 }

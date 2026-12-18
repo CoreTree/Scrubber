@@ -35,7 +35,14 @@ struct TrackBrowser: View {
             FolderView(directory: URL.homeDirectory.pathComponents[1..<3].joined(separator: "/"))
         case .ExternalDrives:
             FolderView(directory: "/Volumes/")
-    #endif
+        #elseif os(ios)
+        case .ExternalDrives:
+            FolderView(directory: FileManager()
+                                    .mountedVolumeURLs(includingResourceValuesForKeys: [
+                                            .isReadableKey,
+                                            .isWritableKey
+                                        ], options: .skipHiddenVolumes)![0].absoluteString)
+        #endif
         default:
             Text(stateKey[2..<stateKey.count])
         }
